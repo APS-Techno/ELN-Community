@@ -8,7 +8,7 @@ uses
   System.Generics.Collections,
   Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.StdCtrls,
   Vcl.ComCtrls,
-  SynEditHighlighter, SynEdit,
+  SynFunc, SynEditHighlighter, SynEdit,
   VclTee.TeeGDIPlus, VCLTee.TeCanvas, VCLTee.TeEngine, VCLTee.Series, VCLTee.TeeProcs, VCLTee.Chart,
   RzPanel, RzLabel, RzButton,
   unit_ELNPluginCore, unit_ELNPluginTypes, unit_LAMMPSDumpParser;
@@ -49,12 +49,12 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
 
-    procedure SetLine(const NewValue: string; LineNumber: Integer); override;
+    procedure SetLine(const NewValue: string; LineNumber: TSynNativeInt); override;
     procedure Next; override;
     function GetTokenAttribute: TSynHighlighterAttributes; override;
     function GetToken: string; override;
-    function GetTokenPos: Integer; override;
-    function GetTokenKind: Integer; override;
+    function GetTokenPos: TSynNativeInt; override;
+    function GetTokenKind: TSynNativeInt; override;
     function GetEol: Boolean; override;
 
     class function GetLanguageName: string; override;
@@ -213,7 +213,7 @@ begin
   Result := FKeywords.ContainsKey(LowerCase(S));
 end;
 
-procedure TSynLAMMPSSyn.SetLine(const NewValue: string; LineNumber: Integer);
+procedure TSynLAMMPSSyn.SetLine(const NewValue: string; LineNumber: TSynNativeInt);
 begin
   FLine := NewValue;
   FLineLen := Length(FLine);
@@ -351,12 +351,12 @@ begin
   Result := Copy(FLine, FTokenPos, FTokenLen);
 end;
 
-function TSynLAMMPSSyn.GetTokenPos: Integer;
+function TSynLAMMPSSyn.GetTokenPos: TSynNativeInt;
 begin
   Result := FTokenPos - 1; // SynEdit expects 0-based
 end;
 
-function TSynLAMMPSSyn.GetTokenKind: Integer;
+function TSynLAMMPSSyn.GetTokenKind: TSynNativeInt;
 begin
   Result := FTokenID;
 end;

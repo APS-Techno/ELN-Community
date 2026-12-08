@@ -40,6 +40,8 @@ type
 // Tolerance (only when Tolerance > 0): refuse when Tolerance > |Value|, or
 // when Tolerance < |Value| / Factor, i.e. tolerance and value are on scales
 // that differ by more than Factor.
+function EffectiveToleranceFactor(ValueType: TValueType;
+  DefaultFactor: Double): Double;
 function CheckValue(ValueType: TValueType; AValue, ATolerance,
   Factor: Double): TValueIssues;
 function IssueCode(Issue: TValueIssue): string;
@@ -67,10 +69,20 @@ begin
   Result := SameText(Title, Name) or SameText(Symbol, Name);
 end;
 
+function EffectiveToleranceFactor(ValueType: TValueType;
+  DefaultFactor: Double): Double;
+begin
+  if Assigned(ValueType) and ValueType.ToleranceFactor.HasValue and
+    IsValidToleranceFactor(ValueType.ToleranceFactor.Value) then
+    Result := ValueType.ToleranceFactor.Value
+  else
+    Result := DefaultFactor;
+end;
+
 function CheckValue(ValueType: TValueType; AValue, ATolerance,
   Factor: Double): TValueIssues;
 var
-  Magnitude: Double;
+  Magnitude, EffectiveFactor: Double;
 begin
   Result := [];
   if Assigned(ValueType) then
@@ -83,9 +95,10 @@ begin
   Magnitude := Abs(AValue);
   if ATolerance <= 0 then
     Exit;
+  EffectiveFactor := EffectiveToleranceFactor(ValueType, Factor);
   if ATolerance > Magnitude then
     Include(Result, viToleranceExceedsValue)
-  else if ATolerance < Magnitude / Factor then
+  else if ATolerance < Magnitude / EffectiveFactor then
     Include(Result, viToleranceTooSmall);
 end;
 
@@ -128,7 +141,7 @@ begin
     if viToleranceTooSmall in Issues then
       Parts.Add(Format(
         'tolerance %s is more than %s times smaller than the value %s',
-        [Num(ATolerance), Num(Factor), Num(AValue)]));
+        [Num(ATolerance), Num(EffectiveToleranceFactor(ValueType, Factor)), Num(AValue)]));
     Result := string.Join('; ', Parts.ToArray);
   finally
     Parts.Free;

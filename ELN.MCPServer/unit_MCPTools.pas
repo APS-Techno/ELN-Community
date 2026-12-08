@@ -41,6 +41,9 @@ type
     /// <summary>Optional session attribution id, or zero for a local session.
     /// Recorded on hypotheses and their history.</summary>
     DeviceId: Integer;
+    ClientInfo: string;
+    SessionId: string;
+    ReadOnly: Boolean;
     /// <summary>Semantic search, local or remote, or nil when the host has none.
     /// Owned by the host.</summary>
     SemanticSearch: ISemanticSearch;
@@ -86,6 +89,7 @@ type
     procedure SetUser(AUser: TUser);
     // Update the registry's context copy, not just the caller's scope.
     procedure SetScope(const AScope: TArray<Integer>);
+    procedure SetClientSession(const AClientInfo, ASessionId: string);
     function IsScoped: Boolean;
     procedure EnterReadOnly;
     function IsReadOnly: Boolean;
@@ -109,9 +113,16 @@ end;
 
 
 constructor TToolRegistry.Create(const AContext: TToolContext);
+var
+  G: TGUID;
 begin
   inherited Create;
   FContext := AContext;
+  if FContext.SessionId = '' then
+  begin
+    CreateGUID(G);
+    FContext.SessionId := LowerCase(Copy(GUIDToString(G), 2, 16).Replace('-', ''));
+  end;
   FTools := TList<TToolDef>.Create;
 end;
 
@@ -133,6 +144,14 @@ end;
 procedure TToolRegistry.SetScope(const AScope: TArray<Integer>);
 begin
   FContext.ScopedProjects := AScope;
+end;
+
+procedure TToolRegistry.SetClientSession(const AClientInfo, ASessionId: string);
+begin
+  if Trim(AClientInfo) <> '' then
+    FContext.ClientInfo := Copy(Trim(AClientInfo), 1, 200);
+  if Trim(ASessionId) <> '' then
+    FContext.SessionId := Copy(Trim(ASessionId), 1, 64);
 end;
 
 function TToolRegistry.IsScoped: Boolean;
@@ -251,6 +270,7 @@ end;
 procedure TToolRegistry.EnterReadOnly;
 begin
   FReadOnly := True;
+  FContext.ReadOnly := True;
 end;
 
 function TToolRegistry.IsReadOnly: Boolean;

@@ -7,7 +7,7 @@ uses
   Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls,
   Vcl.ComCtrls, Vcl.WinXPanels, Vcl.ExtCtrls, RzTabs, RzCommon, RzPanel,
   RzButton, VCLTee.TeEngine, VCLTee.TeeProcs, VCLTee.Chart, VCLTee.Series,
-  SynEdit, SynEditTypes, SynEditCodeFolding, SynEditHighlighter,
+  SynFunc, SynEdit, SynEditTypes, SynEditCodeFolding, SynEditHighlighter,
   SynHighlighterGeneral,
   unit_LogFile, unit_DepositionData;
 
@@ -65,7 +65,7 @@ type
     FDlgSave: TSaveDialog;
     procedure CreateToolbar;
     procedure ScanScriptFolds(Sender: TObject; FoldRanges: TSynFoldRanges;
-      LinesToScan: TStrings; FromLine, ToLine: Integer);
+      LinesToScan: TStrings; FromLine, ToLine: TSynNativeInt);
     procedure BtnCopyClick(Sender: TObject);
     procedure BtnSaveClick(Sender: TObject);
     function ChartByTab(TabIndex: Integer): TChart;
@@ -241,9 +241,9 @@ end;
 // Region markers are '#' or '//' comments whose body starts with the word
 // "region" / "endregion" (same grammar as RecipeModel's RegionMarker).
 procedure TframeDepositionViewer.ScanScriptFolds(Sender: TObject;
-  FoldRanges: TSynFoldRanges; LinesToScan: TStrings; FromLine, ToLine: Integer);
+  FoldRanges: TSynFoldRanges; LinesToScan: TStrings; FromLine, ToLine: TSynNativeInt);
 var
-  Line: Integer;
+  Line: TSynNativeInt;
   S: string;
 
   function IsWord(const Body, Keyword: string): Boolean;
@@ -255,7 +255,7 @@ var
 begin
   for Line := FromLine to ToLine do
   begin
-    S := TrimLeft(LinesToScan[Line]);
+    S := TrimLeft(LinesToScan[Integer(Line)]);
     if S.StartsWith('//') then
       S := TrimLeft(Copy(S, 3, MaxInt))
     else if S.StartsWith('#') then

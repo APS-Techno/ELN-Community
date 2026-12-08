@@ -1736,6 +1736,8 @@ begin
         Assert.AreEqual(Fixture.ItemIds[3], MatchedIds[0], 'entry 4 belongs to item 4');
         Assert.AreEqual(1, Matches('Item 7'), 'item title');
         Assert.AreEqual(Fixture.ItemIds[6], MatchedIds[0], 'item 7');
+        Matches(IntToStr(Fixture.ItemIds[0]));
+        Assert.IsTrue(MatchedIds.Contains(Fixture.ItemIds[0]), 'item ID');
         Assert.AreEqual(0, Matches('no-such-text'), 'no match');
         Assert.AreEqual(0, Fixture.Counter.Count, 'statements of the filter');
       finally

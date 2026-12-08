@@ -9,13 +9,15 @@ uses
 
 type
 
-  TELNDSRViewerPlugin = class(TELNBaseViewerPlugin)
+  TELNDSRViewerPlugin = class(TELNBaseViewerPlugin, IReaderIdentity)
   protected
     function CreateViewerFrame: TFrame; override;
     function GetParams: TPluginParams; override;
   public
     function LoadFromFile(const AFileName: string): Boolean; override;
     function LoadFromStream(Stream: TMemoryStream): Boolean; override;
+    function GetReaderId: string;
+    function GetReaderVersion: string;
   end;
 
   procedure Register;
@@ -42,6 +44,16 @@ end;
 function TELNDSRViewerPlugin.CreateViewerFrame: TFrame;
 begin
   Result := TframeDSRViewer.Create(nil);
+end;
+
+function TELNDSRViewerPlugin.GetReaderId: string;
+begin
+  Result := 'aps.dsr';
+end;
+
+function TELNDSRViewerPlugin.GetReaderVersion: string;
+begin
+  Result := '1';
 end;
 
 function TELNDSRViewerPlugin.GetParams: TPluginParams;

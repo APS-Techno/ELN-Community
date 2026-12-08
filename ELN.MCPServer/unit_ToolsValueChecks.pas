@@ -10,10 +10,11 @@ procedure RegisterValueCheckTools(Registry: TToolRegistry);
 implementation
 
 uses
-  System.SysUtils, System.JSON, System.Math,
-  System.Generics.Collections, System.Generics.Defaults,
+  System.SysUtils, System.IOUtils, System.JSON, System.Math, System.Hash,
+  System.DateUtils, System.Generics.Collections, System.Generics.Defaults,
   unit_Item, unit_Project, unit_ELNPluginTypes,
   unit_ValueChecks, unit_ValueDrift, unit_StorageCheck, unit_FilePaths,
+  unit_ValueHistory, unit_ValueHistoryModel, unit_ROCrateExport,
   unit_JSONCompact, unit_ToolScope, unit_ToolDownloads, unit_ToolsWrite,
   unit_ToolHelpers, unit_ItemTypes, unit_ValueSource;
 
@@ -31,8 +32,11 @@ type
   TToolReaderRunner = class(TInterfacedObject, IValueReaderRunner)
   private
     FContext: TToolContext;
+    FLocalFiles: TDictionary<Int64, string>;
+    FMissingFiles: TDictionary<Int64, Boolean>;
   public
     constructor Create(const AContext: TToolContext);
+    destructor Destroy; override;
     function Run(FileId: Int64; const AnalysisSnapshot: string): TReaderRun;
   end;
 
@@ -40,6 +44,19 @@ constructor TToolReaderRunner.Create(const AContext: TToolContext);
 begin
   inherited Create;
   FContext := AContext;
+  FLocalFiles := TDictionary<Int64, string>.Create;
+  FMissingFiles := TDictionary<Int64, Boolean>.Create;
+end;
+
+destructor TToolReaderRunner.Destroy;
+var
+  Path: string;
+begin
+  for Path in FLocalFiles.Values do
+    DeleteLocalDownload(Path);
+  FLocalFiles.Free;
+  FMissingFiles.Free;
+  inherited Destroy;
 end;
 
 function TToolReaderRunner.Run(FileId: Int64;
@@ -73,21 +90,28 @@ begin
   end;
   Ext := FileFormatExtension(F.Title + F.FileType.Ext, F.FileType.Ext);
   try
-    if not FContext.Storage.Exists(AttachmentRelativePath(Project.FileFolder,
-      F.Item.FolderName, F.FullName)) then
+    if FMissingFiles.ContainsKey(FileId) then
     begin
       Result.FileMissing := True;
       Result.Error := Format('File %d is not in notebook storage.', [FileId]);
       Exit;
     end;
-    LocalPath := DownloadFileToLocal(FContext, FileId);
-    try
-      KeyValues := FContext.PluginHost.ExtractReaderSnapshotReplay(LocalPath,
-        Ext, FileId, AnalysisSnapshot, Result.ReaderId, Result.ReaderVersion,
-        Result.CurrentFileHash, Result.AnalysisStatus, Result.SnapshotKeys);
-    finally
-      DeleteLocalDownload(LocalPath);
+    if not FLocalFiles.TryGetValue(FileId, LocalPath) then
+    begin
+      if not FContext.Storage.Exists(AttachmentRelativePath(Project.FileFolder,
+        F.Item.FolderName, F.FullName)) then
+      begin
+        FMissingFiles.AddOrSetValue(FileId, True);
+        Result.FileMissing := True;
+        Result.Error := Format('File %d is not in notebook storage.', [FileId]);
+        Exit;
+      end;
+      LocalPath := DownloadFileToLocal(FContext, FileId);
+      FLocalFiles.Add(FileId, LocalPath);
     end;
+    KeyValues := FContext.PluginHost.ExtractReaderSnapshotReplay(LocalPath,
+      Ext, FileId, AnalysisSnapshot, Result.ReaderId, Result.ReaderVersion,
+      Result.CurrentFileHash, Result.AnalysisStatus, Result.SnapshotKeys);
   except
     on E: Exception do
     begin
@@ -152,6 +176,7 @@ begin
   Result := TJSONObject.Create;
   try
     Result.AddPair('value_id', TJSONNumber.Create(Row.ValueId));
+    Result.AddPair('url', MakeElnValueUrl(Row.ValueId));
     Result.AddPair('item_id', TJSONNumber.Create(Row.ItemId));
     Result.AddPair('file_id', TJSONNumber.Create(Row.FileId));
     Result.AddPair('key_name', Row.KeyName);
@@ -253,6 +278,7 @@ begin
   Result := TJSONObject.Create;
   try
     Result.AddPair('value_id', TJSONNumber.Create(Row.ValueId));
+    Result.AddPair('url', MakeElnValueUrl(Row.ValueId));
     Result.AddPair('item_id', TJSONNumber.Create(Row.ItemId));
     Result.AddPair('item_title', Row.ItemTitle);
     Result.AddPair('project_id', TJSONNumber.Create(Row.ProjectId));
@@ -641,6 +667,267 @@ begin
   Result.AddPair('properties', Props);
 end;
 
+function ValueHistoryRowJSON(const H: TValueHistory): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('id', TJSONNumber.Create(H.Id));
+  Result.AddPair('value_id', TJSONNumber.Create(H.ValueId));
+  Result.AddPair('item_id', TJSONNumber.Create(H.ItemId));
+  Result.AddPair('revision_no', TJSONNumber.Create(H.RevisionNo));
+  Result.AddPair('operation', H.Operation);
+  Result.AddPair('changed_date', DateToISO8601(H.ChangedDate, False));
+  if H.ChangedBy.HasValue then
+    Result.AddPair('changed_by', TJSONNumber.Create(H.ChangedBy.Value));
+  if H.ClientInfo.HasValue and (H.ClientInfo.Value <> '') then
+    Result.AddPair('client_info', H.ClientInfo.Value);
+  if H.SessionId.HasValue and (H.SessionId.Value <> '') then
+    Result.AddPair('session_id', H.SessionId.Value);
+  Result.AddPair('old_type_id', TJSONNumber.Create(H.OldTypeId));
+  if H.OldRecType = EXP_CONDITION then
+    Result.AddPair('old_rec_type', 'EXP_CONDITION')
+  else
+    Result.AddPair('old_rec_type', 'TEST_RESULT');
+  Result.AddPair('old_value', ExactNum(H.OldValue));
+  Result.AddPair('old_tolerance', ExactNum(H.OldTolerance));
+  if H.OldDescription.HasValue then
+    Result.AddPair('old_description', H.OldDescription.Value);
+  if H.OldSourceKind.HasValue then
+    Result.AddPair('old_source_kind', SourceKindName(H.OldSourceKind.Value));
+  if H.OldSourceFileId.HasValue then
+    Result.AddPair('old_source_file_id', TJSONNumber.Create(H.OldSourceFileId.Value));
+  if H.OldReaderId.HasValue then
+    Result.AddPair('old_reader_id', H.OldReaderId.Value);
+  if H.OldReaderVersion.HasValue then
+    Result.AddPair('old_reader_version', H.OldReaderVersion.Value);
+  if H.OldKeyName.HasValue then
+    Result.AddPair('old_key_name', H.OldKeyName.Value);
+  if H.OldReaderUnits.HasValue then
+    Result.AddPair('old_reader_units', H.OldReaderUnits.Value);
+  if H.OldConversionFactor.HasValue then
+    Result.AddPair('old_conversion_factor', ExactNum(H.OldConversionFactor.Value));
+  if H.OldSourceNote.HasValue then
+    Result.AddPair('old_source_note', H.OldSourceNote.Value);
+  if H.OldFormulaId.HasValue then
+    Result.AddPair('old_formula_id', H.OldFormulaId.Value);
+  if H.OldFormulaVersion.HasValue then
+    Result.AddPair('old_formula_version', TJSONNumber.Create(H.OldFormulaVersion.Value));
+  if H.OldSnapshotJson.HasValue then
+    Result.AddPair('old_snapshot_json', H.OldSnapshotJson.Value);
+end;
+
+function HandleGetValueHistory(const Params: TJSONObject;
+  const Context: TToolContext): TJSONObject;
+var
+  ValueId, ItemId, TargetItemId: Integer;
+  HasVal, HasItem: Boolean;
+  Val: TValue;
+  Rows: TArray<TValueHistory>;
+  H: TValueHistory;
+  Arr: TJSONArray;
+begin
+  ValueId := 0;
+  ItemId := 0;
+  HasVal := GetOptInt(Params, 'value_id', ValueId);
+  HasItem := GetOptInt(Params, 'item_id', ItemId);
+  if HasVal = HasItem then
+    raise Exception.Create('Give exactly one of value_id or item_id.');
+
+  if HasVal then
+  begin
+    if ValueId <= 0 then
+      raise Exception.Create('value_id must be positive.');
+    Val := Context.Manager.Find<TValue>(ValueId);
+    if Assigned(Val) and Assigned(Val.Item) then
+      TargetItemId := Val.Item.Id
+    else
+    begin
+      Rows := ListValueHistoryForValue(Context.Manager, ValueId);
+      if Length(Rows) = 0 then
+        RaiseOutOfScope;
+      TargetItemId := Rows[0].ItemId;
+    end;
+    RequireItemRead(Context, TargetItemId);
+    Rows := ListValueHistoryForValue(Context.Manager, ValueId);
+  end
+  else
+  begin
+    if ItemId <= 0 then
+      raise Exception.Create('item_id must be positive.');
+    RequireItemRead(Context, ItemId);
+    Rows := ListValueHistoryForItem(Context.Manager, ItemId);
+  end;
+
+  Arr := TJSONArray.Create;
+  try
+    for H in Rows do
+      Arr.AddElement(ValueHistoryRowJSON(H));
+  except
+    Arr.Free;
+    raise;
+  end;
+  Result := TJSONObject.Create;
+  Result.AddPair('count', TJSONNumber.Create(Arr.Count));
+  Result.AddPair('history', Arr);
+end;
+
+function MakeGetValueHistorySchema: TJSONObject;
+var
+  Props, P: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  Props := TJSONObject.Create;
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description', 'Value ID to query history for. Give exactly one of value_id or item_id.');
+  Props.AddPair('value_id', P);
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description', 'Item ID to query history for. Give exactly one of value_id or item_id.');
+  Props.AddPair('item_id', P);
+  Result.AddPair('properties', Props);
+end;
+
+function HandleExportProvenance(const Params: TJSONObject;
+  const Context: TToolContext): TJSONObject;
+var
+  ProjectId, ItemId: Integer;
+  HasProj, HasItem, Overwrite: Boolean;
+  FormatStr, OutputPath, Dir, JsonText: string;
+  Stats: TROCrateExportStats;
+  CrateObj: TJSONObject;
+  Bytes: TBytes;
+begin
+  ProjectId := 0;
+  ItemId := 0;
+  HasProj := GetOptInt(Params, 'project_id', ProjectId);
+  HasItem := GetOptInt(Params, 'item_id', ItemId);
+  if HasProj = HasItem then
+    raise Exception.Create('Give exactly one of project_id or item_id.');
+  if HasItem then
+  begin
+    if ItemId <= 0 then
+      raise Exception.Create('item_id must be positive.');
+    RequireItemRead(Context, ItemId);
+  end
+  else
+  begin
+    if ProjectId <= 0 then
+      raise Exception.Create('project_id must be positive.');
+    RequireProjectRead(Context, ProjectId);
+  end;
+
+  FormatStr := 'prov-jsonld';
+  if Assigned(Params) and (Params.FindValue('format') is TJSONString) then
+    FormatStr := LowerCase(Trim(Params.GetValue<string>('format')));
+  if (FormatStr <> 'prov-jsonld') and (FormatStr <> 'eln-zip') then
+    raise Exception.Create('format must be "prov-jsonld" or "eln-zip".');
+
+  OutputPath := '';
+  if Assigned(Params) and (Params.FindValue('output_path') is TJSONString) then
+    OutputPath := Trim(Params.GetValue<string>('output_path'));
+  Overwrite := GetOptBool(Params, 'overwrite', False);
+  if Context.ReadOnly and ((OutputPath <> '') or (FormatStr = 'eln-zip')) then
+    raise EToolAccessRefused.Create('Tool "export_provenance" cannot write files in a read-only session.');
+
+  if FormatStr = 'eln-zip' then
+  begin
+    if OutputPath = '' then
+      raise Exception.Create('eln-zip format requires output_path under MCPUploadRoot.');
+    if Context.UploadRoot = '' then
+      raise Exception.Create('export_provenance output_path requires MCPUploadRoot.');
+    CheckPathUnderRoot(Context.UploadRoot, OutputPath, 'output_path', 'upload root');
+    if (not Overwrite) and System.IOUtils.TFile.Exists(OutputPath) then
+      raise Exception.CreateFmt('output_path already exists: %s (set overwrite: true to replace it).', [OutputPath]);
+    Stats := ExportELNCrateZip(Context.Manager, Context.Storage, ProjectId,
+      ItemId, OutputPath);
+    Result := TJSONObject.Create;
+    Result.AddPair('format', 'eln-zip');
+    Result.AddPair('output_path', OutputPath);
+    Result.AddPair('size', TJSONNumber.Create(Stats.ZipBytes));
+    Result.AddPair('sha256', Stats.Sha256);
+    Result.AddPair('items', TJSONNumber.Create(Stats.ItemCount));
+    Result.AddPair('files', TJSONNumber.Create(Stats.FileCount));
+    Result.AddPair('values', TJSONNumber.Create(Stats.ValueCount));
+    Exit;
+  end;
+
+  CrateObj := BuildProvenanceJSONLD(Context.Manager, Context.Storage,
+    ProjectId, ItemId, Stats);
+  try
+    if OutputPath <> '' then
+    begin
+      if Context.UploadRoot = '' then
+        raise Exception.Create('export_provenance output_path requires MCPUploadRoot.');
+      CheckPathUnderRoot(Context.UploadRoot, OutputPath, 'output_path', 'upload root');
+      if (not Overwrite) and System.IOUtils.TFile.Exists(OutputPath) then
+        raise Exception.CreateFmt('output_path already exists: %s (set overwrite: true to replace it).', [OutputPath]);
+      Dir := ExtractFileDir(OutputPath);
+      if (Dir <> '') and not TDirectory.Exists(Dir) then
+        ForceDirectories(Dir);
+      JsonText := CrateObj.Format(2);
+      Bytes := TEncoding.UTF8.GetBytes(JsonText);
+      System.IOUtils.TFile.WriteAllBytes(OutputPath, Bytes);
+      Result := TJSONObject.Create;
+      Result.AddPair('format', 'prov-jsonld');
+      Result.AddPair('output_path', OutputPath);
+      Result.AddPair('size', TJSONNumber.Create(Length(Bytes)));
+      Result.AddPair('sha256', LowerCase(THashSHA2.GetHashStringFromFile(
+        OutputPath, THashSHA2.TSHA2Version.SHA256)));
+      Result.AddPair('items', TJSONNumber.Create(Stats.ItemCount));
+      Result.AddPair('files', TJSONNumber.Create(Stats.FileCount));
+      Result.AddPair('values', TJSONNumber.Create(Stats.ValueCount));
+    end
+    else
+    begin
+      Result := TJSONObject.Create;
+      Result.AddPair('format', 'prov-jsonld');
+      Result.AddPair('items', TJSONNumber.Create(Stats.ItemCount));
+      Result.AddPair('files', TJSONNumber.Create(Stats.FileCount));
+      Result.AddPair('values', TJSONNumber.Create(Stats.ValueCount));
+      Result.AddPair('ro_crate', CrateObj);
+      CrateObj := nil;
+    end;
+  finally
+    CrateObj.Free;
+  end;
+end;
+
+function MakeExportProvenanceSchema: TJSONObject;
+var
+  Props, P: TJSONObject;
+  Fmts: TJSONArray;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  Props := TJSONObject.Create;
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description', 'Project ID to export. Give exactly one of project_id or item_id.');
+  Props.AddPair('project_id', P);
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description', 'Item subtree ID to export. Give exactly one of project_id or item_id.');
+  Props.AddPair('item_id', P);
+  P := TJSONObject.Create;
+  P.AddPair('type', 'string');
+  Fmts := TJSONArray.Create;
+  Fmts.Add('prov-jsonld');
+  Fmts.Add('eln-zip');
+  P.AddPair('enum', Fmts);
+  P.AddPair('description', 'Export format: prov-jsonld (default) or eln-zip (RO-Crate .eln archive)');
+  Props.AddPair('format', P);
+  P := TJSONObject.Create;
+  P.AddPair('type', 'string');
+  P.AddPair('description', 'Output file path under MCPUploadRoot (required for eln-zip)');
+  Props.AddPair('output_path', P);
+  P := TJSONObject.Create;
+  P.AddPair('type', 'boolean');
+  P.AddPair('description', 'Replace an existing file at output_path. Default false.');
+  Props.AddPair('overwrite', P);
+  Result.AddPair('properties', Props);
+end;
+
 procedure RegisterValueCheckTools(Registry: TToolRegistry);
 begin
   Registry.Register('check_value_drift',
@@ -698,6 +985,16 @@ begin
     'when the file does not exist or is outside this session''s scope). ' +
     'Never repairs or writes; use repair_files for missing bytes.',
     MakeStorageSchema, HandleCheckStorage, tscProjectScoped, taRead);
+
+  Registry.Register('get_value_history',
+    'Read-only. Returns the append-only revision history (updates and ' +
+    'deletes) recorded for a value_id or all values of an item_id.',
+    MakeGetValueHistorySchema, HandleGetValueHistory, tscProjectScoped, taRead);
+
+  Registry.Register('export_provenance',
+    'Read-only. Exports RO-Crate 1.1 + W3C PROV-O provenance for a project ' +
+    'or item subtree as prov-jsonld or an eln-zip (.eln) archive under MCPUploadRoot.',
+    MakeExportProvenanceSchema, HandleExportProvenance, tscProjectScoped, taRead);
 end;
 
 end.

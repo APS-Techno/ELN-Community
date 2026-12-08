@@ -76,7 +76,7 @@ object frameHypotheses: TframeHypotheses
         Top = 1
         Width = 80
         Height = 27
-        Hint = 'Change the proposal while it still waits for approval'
+        Hint = 'Edit the draft.'
         Caption = 'Edit...'
         ParentShowHint = False
         ShowHint = True
@@ -88,7 +88,7 @@ object frameHypotheses: TframeHypotheses
         Top = 1
         Width = 90
         Height = 27
-        Hint = 'Stop work on this hypothesis. It stays in the list as Abandoned.'
+        Hint = 'Stop this work and record why.'
         Caption = 'Abandon...'
         ParentShowHint = False
         ShowHint = True
@@ -267,7 +267,9 @@ object frameHypotheses: TframeHypotheses
           Width = 439
           Height = 15
           Align = alTop
+          Cursor = crHandPoint
           WordWrap = True
+          OnClick = lblKeyValueClick
           Visible = False
         end
         object lblStatementCap: TLabel
@@ -285,16 +287,33 @@ object frameHypotheses: TframeHypotheses
           Font.Style = [fsBold]
           ParentFont = False
         end
-        object memStatement: TMemo
+        object pnlStatementText: TPanel
           AlignWithMargins = True
           Left = 3
           Top = 45
           Width = 439
           Height = 76
           Align = alClient
-          ReadOnly = True
-          ScrollBars = ssVertical
+          BevelOuter = bvNone
+          Padding.Left = 6
+          Padding.Top = 4
+          Padding.Right = 2
+          Padding.Bottom = 4
+          ParentBackground = False
+          StyleElements = [seFont, seBorder]
           TabOrder = 0
+          object memStatement: TMemo
+            Left = 6
+            Top = 4
+            Width = 431
+            Height = 68
+            Align = alClient
+            BorderStyle = bsNone
+            ReadOnly = True
+            ScrollBars = ssVertical
+            TabOrder = 0
+            StyleElements = [seFont, seBorder]
+          end
         end
         object pnlChange: TPanel
           AlignWithMargins = True
@@ -322,7 +341,7 @@ object frameHypotheses: TframeHypotheses
             Font.Style = [fsBold]
             ParentFont = False
           end
-          object memChange: TMemo
+          object pnlChangeText: TPanel
             AlignWithMargins = True
             Left = 0
             Top = 24
@@ -331,9 +350,26 @@ object frameHypotheses: TframeHypotheses
             Margins.Left = 0
             Margins.Right = 0
             Align = alClient
-            ReadOnly = True
-            ScrollBars = ssVertical
+            BevelOuter = bvNone
+            Padding.Left = 6
+            Padding.Top = 4
+            Padding.Right = 2
+            Padding.Bottom = 4
+            ParentBackground = False
+            StyleElements = [seFont, seBorder]
             TabOrder = 0
+            object memChange: TMemo
+              Left = 6
+              Top = 4
+              Width = 431
+              Height = 90
+              Align = alClient
+              BorderStyle = bsNone
+              ReadOnly = True
+              ScrollBars = ssVertical
+              TabOrder = 0
+              StyleElements = [seFont, seBorder]
+            end
           end
         end
       end
@@ -345,20 +381,24 @@ object frameHypotheses: TframeHypotheses
           Left = 3
           Top = 3
           Width = 439
-          Height = 203
+          Height = 171
           Align = alClient
           Columns = <
             item
               Caption = 'Item'
-              Width = 220
+              Width = 180
             end
             item
               Caption = 'Attached as'
-              Width = 100
+              Width = 90
             end
             item
               Caption = 'Warning'
-              Width = 80
+              Width = 70
+            end
+            item
+              Caption = 'Evidence'
+              Width = 70
             end>
           HideSelection = False
           ReadOnly = True
@@ -367,22 +407,26 @@ object frameHypotheses: TframeHypotheses
           ViewStyle = vsReport
           OnCustomDrawItem = lvRunsCustomDrawItem
           OnDblClick = lvRunsDblClick
+          OnSelectItem = lvRunsSelectItem
         end
         object pnlRunButtons: TRzPanel
           AlignWithMargins = True
           Left = 3
-          Top = 212
+          Top = 180
           Width = 439
-          Height = 40
+          Height = 72
           Align = alBottom
           BorderOuter = fsFlatRounded
           TabOrder = 1
           object lblRunsHint: TLabel
-            Left = 290
-            Top = 12
-            Width = 146
-            Height = 15
+            Left = 6
+            Top = 40
+            Width = 427
+            Height = 30
+            Anchors = [akLeft, akTop, akRight]
+            AutoSize = False
             Caption = 'Double-click to open the item.'
+            WordWrap = True
             Font.Charset = DEFAULT_CHARSET
             Font.Color = clGrayText
             Font.Height = -12
@@ -414,6 +458,19 @@ object frameHypotheses: TframeHypotheses
             TabOrder = 1
             OnClick = btnDetachClick
           end
+          object btnMakeRun: TButton
+            Left = 278
+            Top = 6
+            Width = 90
+            Height = 27
+            Hint = 'Turn the selected reference into a run'
+            Caption = 'Make run'
+            Enabled = False
+            ParentShowHint = False
+            ShowHint = True
+            TabOrder = 2
+            OnClick = btnMakeRunClick
+          end
         end
       end
       object tsEvidence: TTabSheet
@@ -424,24 +481,28 @@ object frameHypotheses: TframeHypotheses
           Left = 3
           Top = 3
           Width = 439
-          Height = 203
+          Height = 171
           Align = alClient
           Columns = <
             item
               Caption = 'Item'
-              Width = 130
+              Width = 100
             end
             item
               Caption = 'What'
-              Width = 150
+              Width = 110
             end
             item
               Caption = 'Note'
-              Width = 90
+              Width = 80
             end
             item
               Caption = 'Warning'
               Width = 60
+            end
+            item
+              Caption = 'Under run'
+              Width = 90
             end>
           HideSelection = False
           ReadOnly = True
@@ -454,18 +515,21 @@ object frameHypotheses: TframeHypotheses
         object pnlEvidenceButtons: TRzPanel
           AlignWithMargins = True
           Left = 3
-          Top = 212
+          Top = 180
           Width = 439
-          Height = 40
+          Height = 72
           Align = alBottom
           BorderOuter = fsFlatRounded
           TabOrder = 1
           object lblEvidenceHint: TLabel
-            Left = 230
-            Top = 12
-            Width = 146
-            Height = 15
+            Left = 6
+            Top = 40
+            Width = 427
+            Height = 30
+            Anchors = [akLeft, akTop, akRight]
+            AutoSize = False
             Caption = 'Double-click to open the item.'
+            WordWrap = True
             Font.Charset = DEFAULT_CHARSET
             Font.Color = clGrayText
             Font.Height = -12
@@ -517,16 +581,47 @@ object frameHypotheses: TframeHypotheses
           Font.Style = [fsBold]
           ParentFont = False
         end
-        object memConclusion: TMemo
+        object pnlConclusionText: TPanel
           AlignWithMargins = True
           Left = 3
           Top = 24
           Width = 439
-          Height = 182
+          Height = 160
           Align = alClient
-          ScrollBars = ssVertical
+          BevelOuter = bvNone
+          Padding.Left = 6
+          Padding.Top = 4
+          Padding.Right = 2
+          Padding.Bottom = 4
+          ParentBackground = False
+          StyleElements = [seFont, seBorder]
           TabOrder = 0
-          OnChange = memConclusionChange
+          object memConclusion: TMemo
+            Left = 6
+            Top = 4
+            Width = 431
+            Height = 152
+            Align = alClient
+            ScrollBars = ssVertical
+            TabOrder = 0
+            StyleElements = [seFont, seBorder]
+            OnChange = memConclusionChange
+          end
+        end
+        object lblConclusionMissing: TLabel
+          AlignWithMargins = True
+          Left = 3
+          Top = 190
+          Width = 439
+          Height = 15
+          Align = alBottom
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clGrayText
+          Font.Height = -12
+          Font.Name = 'Segoe UI'
+          Font.Style = []
+          ParentFont = False
+          WordWrap = True
         end
         object pnlConclusionButtons: TRzPanel
           AlignWithMargins = True

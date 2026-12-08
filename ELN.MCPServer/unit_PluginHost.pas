@@ -23,6 +23,7 @@ type
     FPluginManager: TupfPluginManager;
     FPlugins: TList<IViewerPlugin>;
     procedure OnPluginRegistered(Sender, APlugin: TObject);
+    procedure OnBeforePackageLoaded(Sender: TObject; AFilename: string; var AllowLoad: Boolean);
     procedure OnPackageLoadError(Sender: TObject; AFilename, AMsg: string);
     procedure OnAfterPackageLoaded(Sender: TObject; AFilename: string);
     function LoadReaderPlugin(const FilePath, Ext: string;
@@ -173,19 +174,38 @@ end;
 
 constructor TPluginHost.Create(const PluginsDir: string);
 var
+  PublicDir: string;
   LocalAppData: string;
 begin
   inherited Create;
   FPreviousApplicationHandle := Application.Handle;
   FPlugins := TList<IViewerPlugin>.Create;
 
+  // Headless stdio MCP servers must route broken/mismatched BPL loads to
+  // OnPackageLoadError instead of blocking behind a Windows system dialog.
+  SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOOPENFILEERRORBOX);
+
   // BPL plugins depend on Delphi and TMS runtime packages.
   // Add their directories to PATH so LoadPackage can find them.
-  AddToPath('C:\Program Files (x86)\Embarcadero\Studio\37.0\bin');
+  PublicDir := GetEnvironmentVariable('PUBLIC');
   LocalAppData := GetEnvironmentVariable('LOCALAPPDATA');
+  {$IFDEF WIN64}
+  AddToPath('C:\Program Files (x86)\Embarcadero\Studio\37.0\bin64');
+  if PublicDir <> '' then
+    AddToPath(IncludeTrailingPathDelimiter(PublicDir) +
+      'Documents\Embarcadero\Studio\37.0\Bpl\Win64');
+  if LocalAppData <> '' then
+    AddToPath(IncludeTrailingPathDelimiter(LocalAppData) +
+      'tms\.tmssetup\build\bpl\Win64');
+  {$ELSE}
+  AddToPath('C:\Program Files (x86)\Embarcadero\Studio\37.0\bin');
+  if PublicDir <> '' then
+    AddToPath(IncludeTrailingPathDelimiter(PublicDir) +
+      'Documents\Embarcadero\Studio\37.0\Bpl');
   if LocalAppData <> '' then
     AddToPath(IncludeTrailingPathDelimiter(LocalAppData) +
       'tms\.tmssetup\build\bpl\Win32');
+  {$ENDIF}
 
   // Inter-plugin BPL dependencies need the DLL search path (e.g. Markdown preview).
   SetDllDirectory(PChar(ExcludeTrailingPathDelimiter(PluginsDir)));
@@ -212,6 +232,7 @@ begin
   // is initialised — otherwise RegisterViewerPlugin silently exits.
   TupfPluginManagerHelper(FPluginManager).Loaded;
   FPluginManager.OnPluginRegistered := OnPluginRegistered;
+  FPluginManager.OnBeforePackageLoaded := OnBeforePackageLoaded;
   FPluginManager.OnPackageOnLoadError := OnPackageLoadError;
   FPluginManager.OnAfterPackageLoaded := OnAfterPackageLoaded;
   FPluginManager.PluginFolder := PluginsDir;
@@ -269,6 +290,16 @@ begin
     WriteLn(ErrOutput, 'PluginHost: registered plugin "' + Plugin.Caption +
       '" (ext: ' + Plugin.Params.Ext + ')');
   end;
+end;
+
+procedure TPluginHost.OnBeforePackageLoaded(Sender: TObject; AFilename: string;
+  var AllowLoad: Boolean);
+var
+  Name: string;
+begin
+  Name := ExtractFileName(AFilename);
+  if SameText(Name, 'ELNPluginCore.bpl') or SameText(Name, 'ELNProtocolCore.bpl') then
+    AllowLoad := False;
 end;
 
 procedure TPluginHost.OnPackageLoadError(Sender: TObject; AFilename, AMsg: string);

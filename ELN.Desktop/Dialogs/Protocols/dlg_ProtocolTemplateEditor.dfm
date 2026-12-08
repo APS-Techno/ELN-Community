@@ -295,7 +295,7 @@ object dlgTemplateEditor: TdlgTemplateEditor
           Width = 3
         end>
       Highlighter = synJsonHighlighter
-      SelectedColor.Alpha = 0.400000005960464500
+      SelectedColor.Opacity = 102
     end
   end
   object pnlPropsCol: TRzPanel

@@ -6,7 +6,8 @@ interface
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants,
   System.Classes, Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs,
-  Vcl.StdCtrls;
+  Vcl.StdCtrls,
+  unit_ElnLinkHandler;
 
 type
   TdlgGoToItem = class(TForm)
@@ -18,13 +19,16 @@ type
     procedure FormShow(Sender: TObject);
     procedure btnOKClick(Sender: TObject);
   private
+    FTarget: TGoToTarget;
+    procedure ApplyTarget;
     procedure ShowError(const Msg: string);
     procedure ClearError;
-    function BuildUrl(const RawInput: string): string;
+    function ReadHistory: string;
+    procedure WriteHistory(const Value: string);
     procedure LoadHistory;
     procedure SaveHistoryEntry(const Entry: string);
   public
-    class procedure Execute;
+    class procedure Execute(ATarget: TGoToTarget = gtItem);
   end;
 
 implementation
@@ -32,23 +36,32 @@ implementation
 {$R *.dfm}
 
 uses
-  System.StrUtils,
-  unit_ElnLinkHandler,
   unit_ELNPluginCore,
   unit_NotebookSettings;
 
 const
   HISTORY_MAX = 10;
 
-class procedure TdlgGoToItem.Execute;
+class procedure TdlgGoToItem.Execute(ATarget: TGoToTarget);
 var
   Dialog: TdlgGoToItem;
 begin
   Dialog := TdlgGoToItem.Create(Application);
   try
+    Dialog.FTarget := ATarget;
+    Dialog.ApplyTarget;
     Dialog.ShowModal;
   finally
     Dialog.Free;
+  end;
+end;
+
+procedure TdlgGoToItem.ApplyTarget;
+begin
+  if FTarget = gtValue then
+  begin
+    Caption := 'Go to value...';
+    lblPrompt.Caption := 'Enter a value ID or eln:// URL:';
   end;
 end;
 
@@ -69,15 +82,21 @@ begin
   RawInput := Trim(cbInput.Text);
   if RawInput = '' then
   begin
-    ShowError('Enter an item ID or eln:// URL.');
+    if FTarget = gtValue then
+      ShowError('Enter a value ID or eln:// URL.')
+    else
+      ShowError('Enter an item ID or eln:// URL.');
     Exit;
   end;
 
-  Url := BuildUrl(RawInput);
+  Url := BuildGoToUrl(FTarget, RawInput);
 
   if (ElnLinkHandler = nil) or (not ElnLinkHandler.HandleLink(Url)) then
   begin
-    ShowError('Item not found.');
+    if FTarget = gtValue then
+      ShowError('Value not found.')
+    else
+      ShowError('Item not found.');
     cbInput.SetFocus;
     cbInput.SelectAll;
     Exit;
@@ -97,39 +116,45 @@ begin
   lblError.Caption := ' ';
 end;
 
-function TdlgGoToItem.BuildUrl(const RawInput: string): string;
+function TdlgGoToItem.ReadHistory: string;
 var
-  Trimmed: string;
+  Settings: TNotebookSettings;
 begin
-  Trimmed := Trim(RawInput);
-  if Trimmed = '' then
-  begin
-    Result := '';
-    Exit;
+  Settings := TNotebookSettings.Create;
+  try
+    if FTarget = gtValue then
+      Result := Settings.GoToValueHistory
+    else
+      Result := Settings.GoToItemHistory;
+  finally
+    Settings.Free;
   end;
+end;
 
-  if StartsText('eln://', Trimmed) then
-    Result := Trimmed
-  else
-    Result := 'eln://item/' + Trimmed;
+procedure TdlgGoToItem.WriteHistory(const Value: string);
+var
+  Settings: TNotebookSettings;
+begin
+  Settings := TNotebookSettings.Create;
+  try
+    if FTarget = gtValue then
+      Settings.GoToValueHistory := Value
+    else
+      Settings.GoToItemHistory := Value;
+  finally
+    Settings.Free;
+  end;
 end;
 
 procedure TdlgGoToItem.LoadHistory;
 var
-  Settings: TNotebookSettings;
   HistText: string;
   List: TStringList;
 begin
   cbInput.Items.Clear;
   cbInput.Text := '';
 
-  Settings := TNotebookSettings.Create;
-  try
-    HistText := Settings.GoToItemHistory;
-  finally
-    Settings.Free;
-  end;
-
+  HistText := ReadHistory;
   if HistText = '' then Exit;
 
   List := TStringList.Create;
@@ -143,39 +168,33 @@ end;
 
 procedure TdlgGoToItem.SaveHistoryEntry(const Entry: string);
 var
-  Settings: TNotebookSettings;
   List: TStringList;
   ExistingIdx: Integer;
 begin
   if Entry = '' then Exit;
 
-  Settings := TNotebookSettings.Create;
+  List := TStringList.Create;
   try
-    List := TStringList.Create;
-    try
-      List.Text := Settings.GoToItemHistory;
+    List.Text := ReadHistory;
 
-      ExistingIdx := -1;
-      for var I := 0 to List.Count - 1 do
-        if SameText(List[I], Entry) then
-        begin
-          ExistingIdx := I;
-          Break;
-        end;
-      if ExistingIdx >= 0 then
-        List.Delete(ExistingIdx);
+    ExistingIdx := -1;
+    for var I := 0 to List.Count - 1 do
+      if SameText(List[I], Entry) then
+      begin
+        ExistingIdx := I;
+        Break;
+      end;
+    if ExistingIdx >= 0 then
+      List.Delete(ExistingIdx);
 
-      List.Insert(0, Entry);
+    List.Insert(0, Entry);
 
-      while List.Count > HISTORY_MAX do
-        List.Delete(List.Count - 1);
+    while List.Count > HISTORY_MAX do
+      List.Delete(List.Count - 1);
 
-      Settings.GoToItemHistory := List.Text;
-    finally
-      List.Free;
-    end;
+    WriteHistory(List.Text);
   finally
-    Settings.Free;
+    List.Free;
   end;
 end;
 

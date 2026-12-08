@@ -53,6 +53,11 @@ type
     Comment: string;
   end;
 
+  THypItemLinkLine = record
+    HypothesisId, ProjectId: Integer;
+    Text: string;
+  end;
+
 const
   DECISION_LABEL = 'Your decision';
   NOT_READABLE_TEXT = 'Not readable';
@@ -89,6 +94,12 @@ type
     FRunReadable: TArray<Boolean>;
     FRunItemIds: TArray<Integer>;                 // before redaction; never exposed
     FEvidenceReadable: TArray<Boolean>;
+    FSelfReview: Boolean;
+    FGateReason: string;
+    FCloseReason: string;
+    FEvidenceRoot: TArray<Integer>;
+    FEvidenceUnder: TArray<string>;
+    FRunEvidence: TArray<Integer>;
     FReadable: TDictionary<Integer, Boolean>;     
     FUserNames: TDictionary<Integer, string>;
     FGateComment: string;
@@ -115,7 +126,6 @@ type
     function WhoText(AUserId, ADeviceId: Integer): string;
     function FileText(AFileId: Int64): string;
     function ValueEvidenceText(const E: THypothesisEvidenceView): string;
-    class function CommentRequired(AFrom, ATo: THypothesisStatus): Boolean; static;
     class function FormatShortDate(ALocal, ANowLocal: TDateTime): string; static;
   public
     constructor Create(AManager: TObjectManager; AUser: TUser;
@@ -142,6 +152,19 @@ type
     function GateNeedsComment(ATo: THypothesisStatus): Boolean;
     function SealState: THypSealState;
     function PolicyInvalid: Boolean;
+    function DecisionLabel: string;
+    function ConclusionMissing(const AConclusion: string;
+      AHasOutcome: Boolean): string;
+    function CanClose: Boolean;
+    function CloseBlockedReason: string;
+    function RunsHint: string;
+    function EvidenceHint: string;
+    function EditHint: string;
+    function AbandonHint: string;
+    function GateBlockedReason: string;
+    function CanMakeRunAt(AIndex: Integer): Boolean;
+    function RunEvidenceCount(AIndex: Integer): Integer;
+    function EvidenceUnderCaption(AIndex: Integer): string;
 
     function RunReadable(AIndex: Integer): Boolean;
     function RunCaption(AIndex: Integer): string;
@@ -162,21 +185,35 @@ type
     function ApprovedInProject(AProjectId: Integer): TArray<THypothesisSummary>;
     function AttachableInProject(AProjectId: Integer): TArray<THypothesisSummary>;
 
-    class function StatusCaption(const S: THypothesisSummary): string; static;
+    class function StatusCaption(const S: THypothesisSummary): string; overload; static;
+    class function StatusCaption(const S: THypothesisSummary;
+      ASelfReview: Boolean): string; overload; static;
     class function OutcomeCaption(const D: THypothesisDetail): string; static;
-    class function WaitingText(AStatus: THypothesisStatus): string; static;
-    class function GateCaption(AFrom, ATo: THypothesisStatus): string; overload; static;
-    class function GateHelp(AFrom, ATo: THypothesisStatus): string; static;
+    class function WaitingText(AStatus: THypothesisStatus;
+      ASelfReview: Boolean): string; static;
+    class function FinalText(AStatus: THypothesisStatus;
+      ASelfReview: Boolean): string; static;
+    class function GateCaption(AFrom, ATo: THypothesisStatus;
+      ASelfReview: Boolean): string; overload; static;
+    class function GateHelp(AFrom, ATo: THypothesisStatus;
+      ASelfReview: Boolean): string; static;
     class function GateCommentHint(AFrom: THypothesisStatus;
-      ANeedsComment: Boolean): string; static;
-    class function HistorySentence(AOld, ANew: THypothesisStatus): string; static;
+      ANeedsComment, ASelfReview: Boolean): string; static;
+    class function CommentRequired(AFrom, ATo: THypothesisStatus;
+      ASelfReview: Boolean): Boolean; static;
+    class function HistorySentence(AOld, ANew: THypothesisStatus;
+      ASelfReview: Boolean): string; static;
+    class function ItemHypothesisLinks(AManager: TObjectManager; AUser: TUser;
+      const AAccess: IProjectAccessPolicy;
+      AItemId: Integer): TArray<THypItemLinkLine>; static;
     class function SealText(AState: THypSealState): string; static;
     class function EvidenceBadge(const E: THypothesisEvidenceView): string; static;
     class function RunBadge(const R: THypothesisRunView): string; static;
     class function LastReturn(const D: THypothesisDetail;
       out H: THypothesisHistoryView): Boolean; static;
     class function ReturnedNotice(const H: THypothesisHistoryView;
-      const AByName: string; ANowLocal: TDateTime): string; static;
+      const AByName: string; ANowLocal: TDateTime;
+      ASelfReview: Boolean): string; static;
     class function FormatNumber(AValue: Double): string; static;
     /// <summary>The dashboard's "Waiting for You" row age (hypView.ts
     /// formatAge): "just now" / "N min ago" / "N h ago" / "yesterday" /
@@ -204,7 +241,11 @@ type
       AOutcome: Nullable<THypothesisOutcome>): TVMOutcome;
     function Abandon(const AComment: string): TVMOutcome;
     function Gate(ATo: THypothesisStatus; const AComment: string): TVMOutcome;
+    function Close(const AConclusion: string;
+      AOutcome: Nullable<THypothesisOutcome>): TVMOutcome;
+    function MakeRunAt(AIndex: Integer): TVMOutcome;
 
+    property SelfReview: Boolean read FSelfReview;
     property Nodes: TArray<THypothesisSummary> read FNodes;
     property Detail: THypothesisDetail read FDetail;
     property HasDetail: Boolean read FHasDetail;
@@ -237,10 +278,16 @@ uses
   unit_ItemTypes,
   unit_ValueType,
   unit_FileType,
-  unit_TimeHelper;
+  unit_TimeHelper,
+  unit_HypothesisLabels,
+  unit_HypothesisQueries;
 
 const
   MIDDOT = #$00B7;
+  FINAL_TEXT = 'Closed. To continue, propose a follow-up.';
+  NOT_WRITER_TEXT = 'You cannot change this project.';
+  LINK_PREFIX: array[THypothesisLinkKind] of string =
+    ('Run of', 'Reference for', 'Evidence for');
   EMDASH = #$2014;
   CHECKMARK = #$2713;
   MONTHS: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -317,6 +364,7 @@ begin
   FAccess := AAccess;
   FModel := THypothesisModel.Create(AManager, AAccess);
   FGates := THypothesisGateModel.Create(AManager, AAccess);
+  FSelfReview := HypSelfReview(AManager, AUser, AAccess);
   FReadable := TDictionary<Integer, Boolean>.Create;
   FUserNames := TDictionary<Integer, string>.Create;
 end;
@@ -458,37 +506,47 @@ begin
   FDetail := Default(THypothesisDetail);
   FActors := [];
   FGateTargets := nil;
+  FGateReason := '';
+  FCloseReason := '';
   FSealState := hssNone;
   FRunReadable := nil;
   FRunItemIds := nil;
   FEvidenceReadable := nil;
+  FEvidenceRoot := nil;
+  FEvidenceUnder := nil;
+  FRunEvidence := nil;
   Eligibility := FAccess.CreateGateEligibility(FManager, FUser);
   try
     FPolicyInvalid := Eligibility.PolicyInvalid;
-  finally
-    Eligibility.Free;
-  end;
-  if (FSelectedId = 0) or (IndexOfId(FSelectedId) < 0) then
-  begin
-    FSelectedId := 0;
-    Exit;
-  end;
-  try
-    FDetail := FModel.Get(FUser, FSelectedId);
-  except
-    on EHypothesisAccess do
+    if (FSelectedId = 0) or (IndexOfId(FSelectedId) < 0) then
     begin
-      FDetail := Default(THypothesisDetail);
       FSelectedId := 0;
       Exit;
     end;
+    try
+      FDetail := FModel.Get(FUser, FSelectedId);
+    except
+      on EHypothesisAccess do
+      begin
+        FDetail := Default(THypothesisDetail);
+        FSelectedId := 0;
+        Exit;
+      end;
+    end;
+    H := FManager.Find<THypothesis>(FSelectedId);
+    FActors := FModel.ActorsFor(FUser, H);
+    FGateTargets := THypothesisModel.AllowedGateTargetsFor(Eligibility, H);
+    FGateReason := THypothesisModel.GateReasonFor(Eligibility, H);
+    if (H.Status = hsApproved) and
+      Eligibility.CanPassGate(H.ProjectId, H.CreatedBy, hgAcceptConclusions,
+        FCloseReason) then
+      FCloseReason := '';
+    FSealState := THypothesisModel.SealStateOf(FManager, H);
+    Redact;
+    FHasDetail := True;
+  finally
+    Eligibility.Free;
   end;
-  H := FManager.Find<THypothesis>(FSelectedId);
-  FActors := FModel.ActorsFor(FUser, H);
-  FGateTargets := THypothesisModel.AllowedGateTargetsFor(FManager, FUser, H, FAccess);
-  FSealState := THypothesisModel.SealStateOf(FManager, H);
-  Redact;
-  FHasDetail := True;
 end;
 
 procedure THypothesesVM.CheckDraft(AWasOnDraft: Boolean);
@@ -537,7 +595,7 @@ end;
 
 procedure THypothesesVM.Redact;
 var
-  I: Integer;
+  I, J, Root: Integer;
   Ok: Boolean;
 begin
   SetLength(FRunReadable, Length(FDetail.Runs));
@@ -577,6 +635,27 @@ begin
       FDetail.Evidence[I].Changed := False;
       FDetail.Evidence[I].Missing := False;
     end;
+  end;
+  SetLength(FEvidenceRoot, Length(FDetail.Evidence));
+  SetLength(FEvidenceUnder, Length(FDetail.Evidence));
+  SetLength(FRunEvidence, Length(FDetail.Runs));
+  for I := 0 to High(FDetail.Evidence) do
+  begin
+    FEvidenceRoot[I] := 0;
+    FEvidenceUnder[I] := '';
+    if not FEvidenceReadable[I] then
+      Continue;
+    Root := FModel.AttachedRootOf(FDetail.Summary.Id, FDetail.Evidence[I].ItemId);
+    FEvidenceRoot[I] := Root;
+    if Root = 0 then
+      Continue;
+    for J := 0 to High(FDetail.Runs) do
+      if FRunItemIds[J] = Root then
+      begin
+        Inc(FRunEvidence[J]);
+        if FRunReadable[J] then
+          FEvidenceUnder[I] := RunCaption(J);
+      end;
   end;
 end;
 
@@ -759,12 +838,12 @@ function THypothesesVM.GateCaption(ATo: THypothesisStatus): string;
 begin
   if not FHasDetail then
     Exit('');
-  Result := GateCaption(FDetail.Summary.Status, ATo);
+  Result := GateCaption(FDetail.Summary.Status, ATo, FSelfReview);
 end;
 
 function THypothesesVM.GateNeedsComment(ATo: THypothesisStatus): Boolean;
 begin
-  Result := FHasDetail and CommentRequired(FDetail.Summary.Status, ATo);
+  Result := FHasDetail and CommentRequired(FDetail.Summary.Status, ATo, FSelfReview);
 end;
 
 function THypothesesVM.SealState: THypSealState;
@@ -890,10 +969,10 @@ begin
         HasProposedRow := True;
     if not HasProposedRow then
       L.Add(Row(FDetail.CreatedDate, FDetail.Summary.CreatedBy,
-        FDetail.CreatedDeviceId, HistorySentence(hsProposed, hsProposed), ''));
+        FDetail.CreatedDeviceId, HistorySentence(hsProposed, hsProposed, FSelfReview), ''));
     for H in FDetail.History do
       L.Add(Row(H.ChangedDate, H.ChangedBy, H.ChangedDeviceId,
-        HistorySentence(H.OldStatus, H.NewStatus), H.Comment));
+        HistorySentence(H.OldStatus, H.NewStatus, FSelfReview), H.Comment));
     Result := L.ToArray;
   finally
     L.Free;
@@ -905,7 +984,7 @@ var
   H: THypothesisHistoryView;
 begin
   if FHasDetail and LastReturn(FDetail, H) then
-    Result := ReturnedNotice(H, UserName(H.ChangedBy), Now)
+    Result := ReturnedNotice(H, UserName(H.ChangedBy), Now, FSelfReview)
   else
     Result := '';
 end;
@@ -930,7 +1009,7 @@ begin
   if Name = '' then
     Name := 'Key value';
   if S.KeyValue.N = 0 then
-    Exit(Name + ': no values yet');
+    Exit(Name + ': no values on the runs yet');
   Result := Name + ': ' + FormatNumber(S.KeyValue.Mean);
   if Units <> '' then
     Result := Result + ' ' + Units;
@@ -1133,6 +1212,8 @@ begin
     try
       for V in Values do
       begin
+        if V.EffectiveSourceKind = vskPlanned then
+          Continue;
         C := Default(TEvidenceChoice);
         C.Kind := eckValue;
         C.ItemId := AItemId;
@@ -1180,21 +1261,23 @@ end;
 
 class function THypothesesVM.StatusCaption(const S: THypothesisSummary): string;
 begin
+  Result := StatusCaption(S, False);
+end;
+
+class function THypothesesVM.StatusCaption(const S: THypothesisSummary;
+  ASelfReview: Boolean): string;
+begin
+  Result := HypStatusLabel(S.Status, ASelfReview);
   case S.Status of
-    hsProposed: Result := 'Needs approval';
-    hsInReview: Result := 'Needs acceptance';
-    hsAccepted: Result := 'Accepted';
-    hsRejected: Result := 'Rejected';
-    hsAbandoned: Result := 'Abandoned';
     hsApproved:
       case S.Derived of
-        hdsWaitingForMeasurement: Result := 'In the lab ' + MIDDOT + ' no evidence yet';
-        hdsReadyToConclude: Result := 'In the lab ' + MIDDOT + ' evidence in';
-      else
-        Result := 'Not started';
+        hdsToMake: Result := Result + ' ' + MIDDOT + ' no runs yet';
+        hdsWaitingForMeasurement: Result := Result + ' ' + MIDDOT + ' no evidence yet';
+        hdsReadyToConclude: Result := Result + ' ' + MIDDOT + ' evidence in';
       end;
-  else
-    Result := HypothesisStatusNames[S.Status];
+    hsAccepted:
+      if ASelfReview and S.HasOutcome then
+        Result := Result + ' ' + MIDDOT + ' ' + HypothesisOutcomeNames[S.Outcome];
   end;
 end;
 
@@ -1208,19 +1291,60 @@ begin
     Result := '';
 end;
 
-class function THypothesesVM.WaitingText(AStatus: THypothesisStatus): string;
+class function THypothesesVM.WaitingText(AStatus: THypothesisStatus;
+  ASelfReview: Boolean): string;
 begin
   case AStatus of
-    hsProposed: Result := 'Waiting for an approver.';
-    hsInReview: Result := 'Waiting for the conclusion to be accepted.';
-    hsApproved: Result := 'Waiting for runs, evidence and a conclusion.';
+    hsProposed:
+      if ASelfReview then
+        Result := 'Start it when the statement is ready.'
+      else
+        Result := 'Waiting for an approver.';
+    hsInReview:
+      if ASelfReview then
+        Result := 'Close it, or edit the conclusion.'
+      else
+        Result := 'Waiting for the conclusion to be accepted.';
+    hsApproved:
+      if ASelfReview then
+        Result := 'Attach runs, cite evidence, then close it with a conclusion.'
+      else
+        Result := 'Waiting for runs, evidence and a conclusion.';
+    hsRejected, hsAbandoned:
+      Result := '';
   else
-    Result := 'Closed.';
+    Result := FINAL_TEXT;
   end;
 end;
 
-class function THypothesesVM.GateCaption(AFrom, ATo: THypothesisStatus): string;
+class function THypothesesVM.FinalText(AStatus: THypothesisStatus;
+  ASelfReview: Boolean): string;
 begin
+  case AStatus of
+    hsRejected:
+      if ASelfReview then
+        Result := 'Discarded.'
+      else
+        Result := 'Rejected.';
+    hsAbandoned: Result := 'Abandoned.';
+  else
+    Result := FINAL_TEXT;
+  end;
+end;
+
+class function THypothesesVM.GateCaption(AFrom, ATo: THypothesisStatus;
+  ASelfReview: Boolean): string;
+begin
+  if ASelfReview then
+    case ATo of
+      hsRejected: Exit('Discard');
+      hsAccepted: Exit('Close');
+      hsApproved:
+        if AFrom = hsInReview then
+          Exit('Edit conclusion')
+        else
+          Exit('Start');
+    end;
   case ATo of
     hsRejected: Result := 'Reject';
     hsAccepted: Result := 'Accept';
@@ -1234,14 +1358,24 @@ begin
   end;
 end;
 
-class function THypothesesVM.GateHelp(AFrom, ATo: THypothesisStatus): string;
+class function THypothesesVM.GateHelp(AFrom, ATo: THypothesisStatus;
+  ASelfReview: Boolean): string;
 begin
   case ATo of
-    hsRejected: Result := 'Closes it. A reason is required.';
+    hsRejected:
+      if ASelfReview then
+        Result := 'Drops the draft. A reason is optional.'
+      else
+        Result := 'Closes it. A reason is required.';
     hsAccepted: Result := 'Seals the result: it can no longer change, and cited items can''t be deleted.';
     hsApproved:
       if AFrom = hsInReview then
-        Result := 'Sends it back for more work. A comment is required.'
+        if ASelfReview then
+          Result := 'Opens it again so you can change the conclusion, runs or evidence.'
+        else
+          Result := 'Sends it back for more work. A comment is required.'
+      else if ASelfReview then
+        Result := 'Work can start: attach runs and cite evidence.'
       else
         Result := 'Work can start.';
   else
@@ -1250,32 +1384,121 @@ begin
 end;
 
 class function THypothesesVM.GateCommentHint(AFrom: THypothesisStatus;
-  ANeedsComment: Boolean): string;
+  ANeedsComment, ASelfReview: Boolean): string;
 begin
   if not ANeedsComment then
-    Result := 'Comment (optional)'
+  begin
+    if ASelfReview and (AFrom = hsProposed) then
+      Result := 'Reason (optional)'
+    else
+      Result := 'Comment (optional)';
+  end
   else if AFrom = hsProposed then
     Result := 'Reason (required to reject)'
   else
     Result := 'Comment (required to return)';
 end;
 
-class function THypothesesVM.CommentRequired(AFrom, ATo: THypothesisStatus): Boolean;
+class function THypothesesVM.CommentRequired(AFrom, ATo: THypothesisStatus;
+  ASelfReview: Boolean): Boolean;
 begin
-  Result := (ATo = hsRejected) or ((AFrom = hsInReview) and (ATo = hsApproved));
+  Result := not ASelfReview and
+    ((ATo = hsRejected) or ((AFrom = hsInReview) and (ATo = hsApproved)));
 end;
 
-class function THypothesesVM.HistorySentence(AOld, ANew: THypothesisStatus): string;
+class function THypothesesVM.HistorySentence(AOld, ANew: THypothesisStatus;
+  ASelfReview: Boolean): string;
 begin
   if ANew = hsProposed then Exit('proposed it');
-  if (AOld = hsProposed) and (ANew = hsApproved) then Exit('approved the proposal');
-  if (AOld = hsInReview) and (ANew = hsApproved) then Exit('returned it for more work');
-  if ANew = hsRejected then Exit('rejected the proposal');
-  if ANew = hsInReview then Exit('submitted the conclusion');
-  if ANew = hsAccepted then Exit('accepted the conclusion');
+  if ASelfReview then
+  begin
+    if (AOld = hsProposed) and (ANew = hsApproved) then Exit('started it');
+    if ANew = hsRejected then Exit('discarded it');
+    if ANew = hsInReview then Exit('wrote the conclusion');
+    if ANew = hsAccepted then Exit('closed it');
+    if (AOld = hsInReview) and (ANew = hsApproved) then Exit('reopened the conclusion');
+  end
+  else
+  begin
+    if (AOld = hsProposed) and (ANew = hsApproved) then Exit('approved the proposal');
+    if (AOld = hsInReview) and (ANew = hsApproved) then Exit('returned it for more work');
+    if ANew = hsRejected then Exit('rejected the proposal');
+    if ANew = hsInReview then Exit('submitted the conclusion');
+    if ANew = hsAccepted then Exit('accepted the conclusion');
+  end;
   if ANew = hsAbandoned then Exit('abandoned it');
   Result := Format('moved it from %s to %s',
     [HypothesisStatusNames[AOld], HypothesisStatusNames[ANew]]);
+end;
+
+class function THypothesesVM.ItemHypothesisLinks(AManager: TObjectManager;
+  AUser: TUser; const AAccess: IProjectAccessPolicy;
+  AItemId: Integer): TArray<THypItemLinkLine>;
+var
+  Links: TArray<THypothesisItemLink>;
+  Ids: TList<Integer>;
+  Heads: TDictionary<Integer, THypothesisHead>;
+  Readable: TDictionary<Integer, Boolean>;
+  L: TList<THypItemLinkLine>;
+  Link: THypothesisItemLink;
+  Head: THypothesisHead;
+  S: THypothesisSummary;
+  Line: THypItemLinkLine;
+  SelfReview, Ok, HasLast: Boolean;
+  LastHyp: Integer;
+  LastKind: THypothesisLinkKind;
+begin
+  Links := LinksForItems(AManager, [AItemId]);
+  if Length(Links) = 0 then
+    Exit(nil);
+  SelfReview := HypSelfReview(AManager, AUser, AAccess);
+  Ids := TList<Integer>.Create;
+  Readable := TDictionary<Integer, Boolean>.Create;
+  L := TList<THypItemLinkLine>.Create;
+  try
+    for Link in Links do
+      if not Ids.Contains(Link.HypothesisId) then
+        Ids.Add(Link.HypothesisId);
+    Heads := HypothesisHeads(AManager, Ids.ToArray);
+    try
+      HasLast := False;
+      LastHyp := 0;
+      LastKind := hlkRun;
+      for Link in Links do
+      begin
+        if HasLast and (Link.HypothesisId = LastHyp) and (Link.Kind = LastKind) then
+          Continue;
+        if not Heads.TryGetValue(Link.HypothesisId, Head) then
+          Continue;
+        if not Readable.TryGetValue(Head.ProjectId, Ok) then
+        begin
+          Ok := AAccess.CanRead(AManager, AUser, Head.ProjectId);
+          Readable.Add(Head.ProjectId, Ok);
+        end;
+        if not Ok then
+          Continue;
+        HasLast := True;
+        LastHyp := Link.HypothesisId;
+        LastKind := Link.Kind;
+        S := Default(THypothesisSummary);
+        S.Status := Head.Status;
+        S.HasOutcome := Head.HasOutcome;
+        S.Outcome := Head.Outcome;
+        Line.HypothesisId := Head.Id;
+        Line.ProjectId := Head.ProjectId;
+        Line.Text := Format('%s #%d %s (%s)', [LINK_PREFIX[Link.Kind], Head.Id,
+          Head.Title, StatusCaption(S, SelfReview)]);
+        L.Add(Line);
+      end;
+    finally
+      Heads.Free;
+    end;
+    Result := L.ToArray;
+  finally
+    L.Free;
+    Readable.Free;
+    Ids.Free;
+  end;
 end;
 
 class function THypothesesVM.SealText(AState: THypSealState): string;
@@ -1328,9 +1551,10 @@ begin
 end;
 
 class function THypothesesVM.ReturnedNotice(const H: THypothesisHistoryView;
-  const AByName: string; ANowLocal: TDateTime): string;
+  const AByName: string; ANowLocal: TDateTime; ASelfReview: Boolean): string;
 begin
-  Result := Format('Returned for more work on %s by %s',
+  Result := Format(IfThen(ASelfReview, 'Conclusion reopened on %s by %s',
+    'Returned for more work on %s by %s'),
     [FormatShortDate(FromUTC(H.ChangedDate), ANowLocal), AByName]);
   if H.Comment <> '' then
     Result := Result + ': "' + H.Comment + '"';
@@ -1567,6 +1791,207 @@ begin
     end);
   if Result.Ok then
     FGateComment := '';
+end;
+
+function THypothesesVM.DecisionLabel: string;
+begin
+  if FSelfReview then
+    Result := 'Next step'
+  else
+    Result := DECISION_LABEL;
+end;
+
+function THypothesesVM.ConclusionMissing(const AConclusion: string;
+  AHasOutcome: Boolean): string;
+var
+  Facts: THypFacts;
+
+  procedure Add(const AWhat: string);
+  begin
+    if Result = '' then
+      Result := 'Needs: ' + AWhat
+    else
+      Result := Result + ', ' + AWhat;
+  end;
+
+begin
+  Result := '';
+  if FSelfReview then
+  begin
+    if not CanClose then
+      Exit;
+  end
+  else if not CanSubmit then
+    Exit;
+  if not FHasDetail then
+    Exit;
+  Facts := THypFacts.Make(False, Trim(AConclusion) <> '', AHasOutcome,
+    FDetail.Summary.EvidenceCount, True);
+  repeat
+    case CheckConclusionFacts(Facts) of
+      hrNeedsConclusion:
+        begin
+          Add('a conclusion');
+          Facts.HasConclusion := True;
+        end;
+      hrNeedsOutcome:
+        begin
+          Add('an outcome');
+          Facts.HasOutcome := True;
+        end;
+      hrNeedsEvidence:
+        begin
+          Add('at least one evidence');
+          Facts.EvidenceCount := 1;
+        end;
+    else
+      Break;
+    end;
+  until False;
+end;
+
+function THypothesesVM.CanClose: Boolean;
+begin
+  Result := FSelfReview and CanSubmit and (haConclusionApprover in FActors);
+end;
+
+function THypothesesVM.CloseBlockedReason: string;
+begin
+  Result := '';
+  if FHasDetail and FSelfReview and (FDetail.Summary.Status = hsApproved) and
+    not (haConclusionApprover in FActors) then
+    Result := FCloseReason;
+end;
+
+function THypothesesVM.Close(const AConclusion: string;
+  AOutcome: Nullable<THypothesisOutcome>): TVMOutcome;
+var
+  Id, V: Integer;
+  Outcome: THypothesisOutcome;
+begin
+  if not FHasDetail then
+    Exit(Fail('Select a hypothesis first.'));
+  if not AOutcome.HasValue then
+    Exit(Fail(RefusalText(hrNeedsOutcome)));
+  Outcome := AOutcome.Value;
+  Id := FSelectedId;
+  V := FDetail.Summary.Version;
+  Result := Run(
+    function: Integer
+    begin
+      FGates.Close(FUser, 0, Id, V, AConclusion, Outcome);
+      FHasDraft := False;
+      ClearDiscardedDraft;
+      Result := 0;
+    end);
+end;
+
+function THypothesesVM.RunsHint: string;
+begin
+  if not FHasDetail then
+    Exit('');
+  if not (haWriter in FActors) then
+    Exit(NOT_WRITER_TEXT);
+  if CanChangeRuns then
+    Exit('');
+  case FDetail.Summary.Status of
+    hsProposed:
+      if FSelfReview then
+        Result := 'Before Start you can attach references only. Runs and evidence come after Start.'
+      else
+        Result := 'Before approval you can attach references only. Runs and evidence come after approval.';
+    hsInReview:
+      if FSelfReview then
+        Result := 'Locked while the conclusion is ready. Edit the conclusion to change runs or evidence.'
+      else
+        Result := 'Locked while the conclusion is in review.';
+  else
+    Result := FinalText(FDetail.Summary.Status, FSelfReview);
+  end;
+end;
+
+function THypothesesVM.EvidenceHint: string;
+begin
+  Result := RunsHint;
+end;
+
+function THypothesesVM.EditHint: string;
+begin
+  if not FHasDetail then
+    Exit('');
+  if not (haWriter in FActors) then
+    Exit(NOT_WRITER_TEXT);
+  if CanEditSelected then
+    Exit('');
+  if FDetail.Summary.Status <> hsProposed then
+  begin
+    if FSelfReview then
+      Result := 'Only a draft can be edited; propose a follow-up instead.'
+    else
+      Result := 'Only a proposal can be edited; propose a follow-up instead.';
+  end
+  else
+    Result := 'Only the author can edit it.';
+end;
+
+function THypothesesVM.AbandonHint: string;
+begin
+  if not FHasDetail then
+    Exit('');
+  if not (haWriter in FActors) then
+    Exit(NOT_WRITER_TEXT);
+  if CanAbandon then
+    Exit('');
+  if FDetail.Summary.Status <> hsApproved then
+    Result := 'Only open work can be abandoned.'
+  else
+    Result := 'Only the author can abandon it.';
+end;
+
+function THypothesesVM.GateBlockedReason: string;
+begin
+  Result := '';
+  if FHasDetail and (FDetail.Summary.Status in [hsProposed, hsInReview]) and
+    (Length(FGateTargets) = 0) then
+    Result := FGateReason;
+end;
+
+function THypothesesVM.CanMakeRunAt(AIndex: Integer): Boolean;
+begin
+  Result := FHasDetail and (AIndex >= 0) and (AIndex <= High(FDetail.Runs)) and
+    (FDetail.Runs[AIndex].Role = hrrReference) and CanChangeRuns and
+    RunReadable(AIndex) and
+    (FDetail.Runs[AIndex].ItemProjectId = FDetail.Summary.ProjectId);
+end;
+
+function THypothesesVM.MakeRunAt(AIndex: Integer): TVMOutcome;
+var
+  Id, ItemId: Integer;
+begin
+  if not FHasDetail or (AIndex < 0) or (AIndex > High(FRunItemIds)) then
+    Exit(Fail('Select a reference first.'));
+  Id := FSelectedId;
+  ItemId := FRunItemIds[AIndex];
+  Result := Run(
+    function: Integer
+    begin
+      FModel.MakeRun(FUser, Id, ItemId);
+      Result := 0;
+    end);
+end;
+
+function THypothesesVM.RunEvidenceCount(AIndex: Integer): Integer;
+begin
+  if (AIndex < 0) or (AIndex > High(FRunEvidence)) then
+    Exit(0);
+  Result := FRunEvidence[AIndex];
+end;
+
+function THypothesesVM.EvidenceUnderCaption(AIndex: Integer): string;
+begin
+  if (AIndex < 0) or (AIndex > High(FEvidenceUnder)) then
+    Exit('');
+  Result := FEvidenceUnder[AIndex];
 end;
 
 end.

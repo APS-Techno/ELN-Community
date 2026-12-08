@@ -45,6 +45,15 @@ type
 
     [Column('Description', [], 500)]
     FDescription: string;
+
+    [Column('ClientInfo', [], 200)]
+    FClientInfo: Nullable<string>;
+
+    [Column('SessionId', [], 64)]
+    FSessionId: Nullable<string>;
+
+    [Column('DeviceId', [])]
+    FDeviceId: Nullable<Integer>;
   public
     property Id: Int64 read FId write FId;
     property EntityType: TAuditEntityType read FEntityType write FEntityType;
@@ -53,6 +62,9 @@ type
     property UserId: Integer read FUserId write FUserId;
     property Timestamp: TDateTime read FTimestamp write FTimestamp;
     property Description: string read FDescription write FDescription;
+    property ClientInfo: Nullable<string> read FClientInfo write FClientInfo;
+    property SessionId: Nullable<string> read FSessionId write FSessionId;
+    property DeviceId: Nullable<Integer> read FDeviceId write FDeviceId;
   end;
 
 const

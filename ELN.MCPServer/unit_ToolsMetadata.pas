@@ -779,6 +779,12 @@ begin
           Obj.AddPair('user_id', TJSONNumber.Create(Log.UserId));
           Obj.AddPair('timestamp', DateToISO(Log.Timestamp));
           Obj.AddPair('description', Log.Description);
+          if Log.ClientInfo.HasValue and (Log.ClientInfo.Value <> '') then
+            Obj.AddPair('client_info', Log.ClientInfo.Value);
+          if Log.SessionId.HasValue and (Log.SessionId.Value <> '') then
+            Obj.AddPair('session_id', Log.SessionId.Value);
+          if Log.DeviceId.HasValue and (Log.DeviceId.Value > 0) then
+            Obj.AddPair('device_id', TJSONNumber.Create(Log.DeviceId.Value));
           Arr.AddElement(Obj);
         end;
       except

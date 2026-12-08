@@ -9,6 +9,7 @@ uses
   Aurelius.Engine.ObjectManager,
   Aurelius.Drivers.Interfaces,
   Aurelius.Criteria.Linq,
+  Aurelius.Criteria.Base,
   unit_LocalNotebook in '..\ELN.Community\unit_LocalNotebook.pas',
   unit_LocalProjectAccessPolicy in '..\ELN.Community\unit_LocalProjectAccessPolicy.pas',
   unit_ProjectAccessPolicy in '..\ELN.Model\unit_ProjectAccessPolicy.pas',
@@ -16,12 +17,14 @@ uses
   unit_SearchModel in '..\ELN.Model\unit_SearchModel.pas',
   unit_HypothesisModel in '..\ELN.Model\unit_HypothesisModel.pas',
   unit_HypothesisGateModel in '..\ELN.Model\unit_HypothesisGateModel.pas',
+  unit_ItemModel in '..\ELN.Model\unit_ItemModel.pas',
   unit_HypothesisQueries in '..\ELN.Model\unit_HypothesisQueries.pas',
   unit_HypothesisRules in '..\ELN.Model\unit_HypothesisRules.pas',
   unit_ProtocolStatusModel in '..\ELN.Model\unit_ProtocolStatusModel.pas',
   unit_User,
   unit_Project,
   unit_Item,
+  unit_ValueType,
   unit_ItemTypes,
   unit_Hypothesis,
   unit_HypothesisStatusChange,
@@ -75,6 +78,176 @@ begin
     end;
   end;
   raise Exception.Create('Expected scientific refusal');
+end;
+
+type
+  TStrictEligibility = class(TGateEligibility)
+  private
+    FInner: TGateEligibility;
+  public
+    constructor Create(AInner: TGateEligibility);
+    destructor Destroy; override;
+    function CanPassGate(AProjectId, AAuthorId: Integer; AGate: THypothesisGate;
+      out AReason: string): Boolean; override;
+    function PolicyInvalid: Boolean; override;
+    function PolicyError: string; override;
+  end;
+
+  TStrictPolicy = class(TInterfacedObject, IProjectAccessPolicy)
+  private
+    FInner: IProjectAccessPolicy;
+  public
+    constructor Create(const AInner: IProjectAccessPolicy);
+    function CheckWrite(AManager: TObjectManager; AUser: TUser;
+      AProjectId: Integer): TProjectWriteVerdict;
+    function CanWrite(AManager: TObjectManager; AUser: TUser;
+      AProjectId: Integer): Boolean;
+    function CanRead(AManager: TObjectManager; AUser: TUser;
+      AProjectId: Integer): Boolean;
+    function RemoveProject(AManager: TObjectManager; AUser: TUser;
+      AProject: TProject): Boolean;
+    function CanPassGate(AManager: TObjectManager; AUser: TUser;
+      AHypothesis: THypothesis; AGate: THypothesisGate;
+      out AReason: string): Boolean;
+    function CreateGateEligibility(AManager: TObjectManager;
+      AUser: TUser): TGateEligibility;
+    function ProjectList(AManager: TObjectManager; AUser: TUser): TList<TProject>;
+    function GetProjectAccess(AManager: TObjectManager; AUser: TUser;
+      AProjectId: Integer): TProjectAccess;
+    function ProjectDataSetCriteria(AManager: TObjectManager;
+      AUser: TUser): TCriteria<TProject>;
+    function VisibleProjectIds(AManager: TObjectManager;
+      AUser: TUser): TDictionary<Integer, Boolean>;
+    function CanReviewProtocol(AManager: TObjectManager; AUser: TUser;
+      AProjectId, AAuthorId: Integer): Boolean;
+    function CanBrowseAllProjects(AManager: TObjectManager; AUser: TUser): Boolean;
+    function CanCreateProjects(AManager: TObjectManager; AUser: TUser): Boolean;
+    function CanCreateTags(AManager: TObjectManager; AUser: TUser): Boolean;
+    function CanEditReferenceData(AManager: TObjectManager; AUser: TUser): Boolean;
+  end;
+
+constructor TStrictEligibility.Create(AInner: TGateEligibility);
+begin
+  inherited Create(AInner.Manager, AInner.User);
+  FInner := AInner;
+end;
+
+destructor TStrictEligibility.Destroy;
+begin
+  FInner.Free;
+  inherited;
+end;
+
+function TStrictEligibility.CanPassGate(AProjectId, AAuthorId: Integer;
+  AGate: THypothesisGate; out AReason: string): Boolean;
+begin
+  Result := FInner.CanPassGate(AProjectId, AAuthorId, AGate, AReason);
+end;
+
+function TStrictEligibility.PolicyInvalid: Boolean;
+begin
+  Result := FInner.PolicyInvalid;
+end;
+
+function TStrictEligibility.PolicyError: string;
+begin
+  Result := FInner.PolicyError;
+end;
+
+constructor TStrictPolicy.Create(const AInner: IProjectAccessPolicy);
+begin
+  inherited Create;
+  FInner := AInner;
+end;
+
+function TStrictPolicy.CheckWrite(AManager: TObjectManager; AUser: TUser;
+  AProjectId: Integer): TProjectWriteVerdict;
+begin
+  Result := FInner.CheckWrite(AManager, AUser, AProjectId);
+end;
+
+function TStrictPolicy.CanWrite(AManager: TObjectManager; AUser: TUser;
+  AProjectId: Integer): Boolean;
+begin
+  Result := FInner.CanWrite(AManager, AUser, AProjectId);
+end;
+
+function TStrictPolicy.CanRead(AManager: TObjectManager; AUser: TUser;
+  AProjectId: Integer): Boolean;
+begin
+  Result := FInner.CanRead(AManager, AUser, AProjectId);
+end;
+
+function TStrictPolicy.RemoveProject(AManager: TObjectManager; AUser: TUser;
+  AProject: TProject): Boolean;
+begin
+  Result := FInner.RemoveProject(AManager, AUser, AProject);
+end;
+
+function TStrictPolicy.CanPassGate(AManager: TObjectManager; AUser: TUser;
+  AHypothesis: THypothesis; AGate: THypothesisGate; out AReason: string): Boolean;
+begin
+  Result := FInner.CanPassGate(AManager, AUser, AHypothesis, AGate, AReason);
+end;
+
+function TStrictPolicy.CreateGateEligibility(AManager: TObjectManager;
+  AUser: TUser): TGateEligibility;
+begin
+  Result := TStrictEligibility.Create(FInner.CreateGateEligibility(AManager, AUser));
+end;
+
+function TStrictPolicy.ProjectList(AManager: TObjectManager;
+  AUser: TUser): TList<TProject>;
+begin
+  Result := FInner.ProjectList(AManager, AUser);
+end;
+
+function TStrictPolicy.GetProjectAccess(AManager: TObjectManager; AUser: TUser;
+  AProjectId: Integer): TProjectAccess;
+begin
+  Result := FInner.GetProjectAccess(AManager, AUser, AProjectId);
+end;
+
+function TStrictPolicy.ProjectDataSetCriteria(AManager: TObjectManager;
+  AUser: TUser): TCriteria<TProject>;
+begin
+  Result := FInner.ProjectDataSetCriteria(AManager, AUser);
+end;
+
+function TStrictPolicy.VisibleProjectIds(AManager: TObjectManager;
+  AUser: TUser): TDictionary<Integer, Boolean>;
+begin
+  Result := FInner.VisibleProjectIds(AManager, AUser);
+end;
+
+function TStrictPolicy.CanReviewProtocol(AManager: TObjectManager; AUser: TUser;
+  AProjectId, AAuthorId: Integer): Boolean;
+begin
+  Result := FInner.CanReviewProtocol(AManager, AUser, AProjectId, AAuthorId);
+end;
+
+function TStrictPolicy.CanBrowseAllProjects(AManager: TObjectManager;
+  AUser: TUser): Boolean;
+begin
+  Result := FInner.CanBrowseAllProjects(AManager, AUser);
+end;
+
+function TStrictPolicy.CanCreateProjects(AManager: TObjectManager;
+  AUser: TUser): Boolean;
+begin
+  Result := FInner.CanCreateProjects(AManager, AUser);
+end;
+
+function TStrictPolicy.CanCreateTags(AManager: TObjectManager;
+  AUser: TUser): Boolean;
+begin
+  Result := FInner.CanCreateTags(AManager, AUser);
+end;
+
+function TStrictPolicy.CanEditReferenceData(AManager: TObjectManager;
+  AUser: TUser): Boolean;
+begin
+  Result := FInner.CanEditReferenceData(AManager, AUser);
 end;
 
 function HasTarget(const Targets: TArray<THypothesisStatus>;
@@ -276,41 +449,482 @@ begin
   Check(not Gates.VerifySeal(H.Id), 'Altered conclusion breaks acceptance seal');
 end;
 
-procedure TestRejectAndReturnRequireComments;
+function AddChild(AParent: TItem): TItem;
+begin
+  Result := TItem.Create;
+  Result.Title := 'Synthetic child';
+  Result.Type_ := TItemType.Specimen;
+  Result.Level := TItemLevel.Item;
+  Result.ProjectID := AParent.ProjectID;
+  Result.FolderID := 0;
+  Result.Parent := AParent.Id;
+  Result.CreatedBy := Notebook.Principal.Id;
+  Result.CreatedDate := Now;
+  Notebook.Manager.Save(Result);
+  Notebook.Manager.Flush;
+end;
+
+function AddValueOfKind(AItem: TItem; AKind: TValueSourceKind): unit_Item.TValue;
+var
+  VT: TValueType;
+begin
+  VT := TValueType.Create;
+  VT.Symbol := 'd';
+  VT.Title := 'Synthetic thickness';
+  VT.Units := 'nm';
+  VT.CreatedDate := Now;
+  VT.CreatedBy := Notebook.Principal.Id;
+  Notebook.Manager.Save(VT);
+  Result := unit_Item.TValue.Create;
+  Result.Item := AItem;
+  Result.ValueType := VT;
+  Result.RecType := TRecType.EXP_CONDITION;
+  Result.Value := 2.5;
+  Result.CreatedBy := Notebook.Principal.Id;
+  Result.CreatedDate := Now;
+  Result.SourceKind := AKind;
+  AItem.Values.Add(Result);
+  Notebook.Manager.Flush;
+end;
+
+function ApprovedHypothesis: THypothesis;
+begin
+  Result := NewProposal;
+  Gates.Approve(Notebook.Principal, 0, Result.Id, Result.Version, '');
+  Result := THypothesisModel.Load(Notebook.Manager, Result.Id);
+end;
+
+function EvidenceCount(AId: Integer): Integer;
+begin
+  Result := Length(Model.Get(Notebook.Principal, AId).Evidence);
+end;
+
+procedure TestCiteAcceptsRunSubtree;
+var
+  H: THypothesis;
+  Run, Child, Grand: TItem;
+begin
+  H := ApprovedHypothesis;
+  Run := AddSpecimen(OwnProject.Id);
+  Child := AddChild(Run);
+  Grand := AddChild(Child);
+  Model.AttachRun(Notebook.Principal, H.Id, Run.Id, hrrRun);
+  Model.CiteEvidence(Notebook.Principal, H.Id, Grand.Id, 0, 0, 'Deep item');
+  Check(Model.AttachedRootOf(H.Id, Grand.Id) = Run.Id, 'Root of a grandchild is the run item');
+  Check(Model.AttachedRootOf(H.Id, Run.Id) = Run.Id, 'The run item is its own root');
+end;
+
+procedure TestCiteRefusesOutsideAttachedSubtree;
+var
+  H: THypothesis;
+  Run, Other: TItem;
+  BeforeAudit, BeforeEvidence: Integer;
+begin
+  H := ApprovedHypothesis;
+  Run := AddSpecimen(OwnProject.Id);
+  Other := AddSpecimen(OwnProject.Id);
+  Model.AttachRun(Notebook.Principal, H.Id, Run.Id, hrrRun);
+  BeforeAudit := HypothesisAuditCount(H.Id);
+  BeforeEvidence := EvidenceCount(H.Id);
+  ExpectRefusal(hrNotCitable,
+    procedure
+    begin
+      Model.CiteEvidence(Notebook.Principal, H.Id, Other.Id, 0, 0, '');
+    end);
+  Check(EvidenceCount(H.Id) = BeforeEvidence, 'Refused cite adds no evidence');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Refused cite writes no audit');
+  Check(Model.AttachedRootOf(H.Id, Other.Id) = 0, 'Unrelated item has no root');
+end;
+
+procedure TestCiteRefusesUnderDeletedParent;
+var
+  H: THypothesis;
+  Run, Child, Grand: TItem;
+begin
+  H := ApprovedHypothesis;
+  Run := AddSpecimen(OwnProject.Id);
+  Child := AddChild(Run);
+  Grand := AddChild(Child);
+  Model.AttachRun(Notebook.Principal, H.Id, Run.Id, hrrRun);
+  Child.IsDeleted := True;
+  Notebook.Manager.Flush;
+  ExpectRefusal(hrNotCitable,
+    procedure
+    begin
+      Model.CiteEvidence(Notebook.Principal, H.Id, Grand.Id, 0, 0, '');
+    end);
+  Check(Model.AttachedRootOf(H.Id, Grand.Id) = 0, 'Deleted ancestor gives no root');
+end;
+
+procedure TestCiteRefusesPlannedValue;
+var
+  H: THypothesis;
+  Run, Child: TItem;
+  Planned, Manual: unit_Item.TValue;
+begin
+  H := ApprovedHypothesis;
+  Run := AddSpecimen(OwnProject.Id);
+  Child := AddChild(Run);
+  Planned := AddValueOfKind(Child, vskPlanned);
+  Manual := AddValueOfKind(Child, vskManual);
+  Model.AttachRun(Notebook.Principal, H.Id, Run.Id, hrrRun);
+  ExpectRefusal(hrPlannedValue,
+    procedure
+    begin
+      Model.CiteEvidence(Notebook.Principal, H.Id, Child.Id, 0, Planned.Id, '');
+    end);
+  Check(Model.IsPlannedValue(Planned.Id), 'Planned value is detected');
+  Check(not Model.IsPlannedValue(Manual.Id), 'Manual value is not planned');
+  Model.CiteEvidence(Notebook.Principal, H.Id, Child.Id, 0, Manual.Id, '');
+  Check(EvidenceCount(H.Id) = 1, 'Manual value is cited');
+end;
+
+procedure TestAttachRunOtherProjectCode;
+var
+  H: THypothesis;
+  Second: TProject;
+  Item: TItem;
+begin
+  H := ApprovedHypothesis;
+  Second := Projects.AddProject('Second owned', '', Notebook.Principal);
+  Item := AddSpecimen(Second.Id);
+  ExpectRefusal(hrRunOtherProject,
+    procedure
+    begin
+      Model.AttachRun(Notebook.Principal, H.Id, Item.Id, hrrRun);
+    end);
+end;
+
+procedure TestMakeRunChangesRole;
+var
+  H, Draft: THypothesis;
+  Second: TProject;
+  Ref, Foreign: TItem;
+  BeforeAudit: Integer;
+  D: THypothesisDetail;
+begin
+  H := ApprovedHypothesis;
+  Ref := AddSpecimen(OwnProject.Id);
+  Model.AttachRun(Notebook.Principal, H.Id, Ref.Id, hrrReference);
+  BeforeAudit := HypothesisAuditCount(H.Id);
+  Model.MakeRun(Notebook.Principal, H.Id, Ref.Id);
+  D := Model.Get(Notebook.Principal, H.Id);
+  Check((Length(D.Runs) = 1) and (D.Runs[0].Role = hrrRun), 'Reference became a Run');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit + 1, 'Make run writes one audit row');
+  Check(Notebook.Manager.Find<TAuditLog>
+    .Where((Linq['EntityType'] = Ord(aetHypothesis)) and (Linq['EntityId'] = H.Id) and
+      (Linq['Description'] = Format('Changed item %d from Reference to Run', [Ref.Id]))).List.Count = 1,
+    'Make run audit text');
+  ExpectException(EHypothesisNotFound,
+    procedure
+    begin
+      Model.MakeRun(Notebook.Principal, H.Id, Ref.Id);
+    end);
+  Second := Projects.AddProject('Second owned', '', Notebook.Principal);
+  Foreign := AddSpecimen(Second.Id);
+  Model.AttachRun(Notebook.Principal, H.Id, Foreign.Id, hrrReference);
+  ExpectRefusal(hrRunOtherProject,
+    procedure
+    begin
+      Model.MakeRun(Notebook.Principal, H.Id, Foreign.Id);
+    end);
+  Draft := NewProposal;
+  ExpectRefusal(hrLocked,
+    procedure
+    begin
+      Model.MakeRun(Notebook.Principal, Draft.Id, Ref.Id);
+    end);
+end;
+
+procedure TestLocalEligibilityIsSelfReview;
+var
+  Eligibility: TGateEligibility;
+begin
+  Eligibility := Notebook.AccessPolicy.CreateGateEligibility(Notebook.Manager,
+    Notebook.Principal);
+  try
+    Check(Eligibility.SelfReview, 'Local eligibility is self-review');
+  finally
+    Eligibility.Free;
+  end;
+end;
+
+procedure TestSelfReviewDiscardAndReturnWithoutComment;
 var
   H: THypothesis;
   Item: TItem;
-  BeforeAudit: Integer;
 begin
   H := NewProposal;
-  BeforeAudit := HypothesisAuditCount(H.Id);
-  ExpectRefusal(hrNeedsComment,
-    procedure
-    begin
-      Gates.Reject(Notebook.Principal, 0, H.Id, H.Version, ' ');
-    end);
-  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Blank rejection writes no audit');
-  Gates.Reject(Notebook.Principal, 0, H.Id, H.Version, 'Human rejection reason');
+  Gates.Reject(Notebook.Principal, 0, H.Id, H.Version, '');
   Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsRejected,
-    'Rejection with reason executes');
-  H := NewProposal;
-  Gates.Approve(Notebook.Principal, 0, H.Id, H.Version, '');
+    'Discard without comment executes');
+  H := ApprovedHypothesis;
   Item := AddSpecimen(OwnProject.Id);
+  Model.AttachRun(Notebook.Principal, H.Id, Item.Id, hrrRun);
   Model.CiteEvidence(Notebook.Principal, H.Id, Item.Id, 0, 0, 'Evidence');
   H := THypothesisModel.Load(Notebook.Manager, H.Id);
   Model.SubmitConclusion(Notebook.Principal, 0, H.Id, H.Version, 'Conclusion', hoInconclusive);
   H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Gates.ReturnForRework(Notebook.Principal, 0, H.Id, H.Version, '');
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Check(H.Status = hsApproved, 'Return without comment keeps the approved rework state');
+  Check(H.ContentHash = '', 'Returned conclusion is not sealed');
+end;
+
+function ApprovedWithEvidence(out AItem: TItem): THypothesis;
+begin
+  Result := ApprovedHypothesis;
+  AItem := AddSpecimen(OwnProject.Id);
+  Model.AttachRun(Notebook.Principal, Result.Id, AItem.Id, hrrRun);
+  Model.CiteEvidence(Notebook.Principal, Result.Id, AItem.Id, 0, 0, 'Evidence');
+  Result := THypothesisModel.Load(Notebook.Manager, Result.Id);
+end;
+
+procedure TestCloseSealsInOneStep;
+var
+  H: THypothesis;
+  Item: TItem;
+  History: TArray<THypothesisHistoryView>;
+  BeforeAudit, BeforeHistory: Integer;
+begin
+  H := ApprovedWithEvidence(Item);
   BeforeAudit := HypothesisAuditCount(H.Id);
-  ExpectRefusal(hrNeedsComment,
+  BeforeHistory := Length(Model.Get(Notebook.Principal, H.Id).History);
+  Gates.Close(Notebook.Principal, 0, H.Id, H.Version, 'Found it', hoSupported);
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Check(H.Status = hsAccepted, 'Close accepts');
+  Check(H.Conclusion = 'Found it', 'Close stores the conclusion');
+  Check(H.Outcome.HasValue and (H.Outcome.Value = hoSupported), 'Close stores the outcome');
+  History := Model.Get(Notebook.Principal, H.Id).History;
+  Check(Length(History) = BeforeHistory + 2, 'Close writes two history rows');
+  Check((History[High(History) - 1].OldStatus = hsApproved) and
+    (History[High(History) - 1].NewStatus = hsInReview), 'First row Approved -> InReview');
+  Check((History[High(History)].OldStatus = hsInReview) and
+    (History[High(History)].NewStatus = hsAccepted), 'Second row InReview -> Accepted');
+  Check(Gates.VerifySeal(H.Id), 'Close seal verifies');
+  Check(THypothesisModel.SealStateOf(Notebook.Manager, H) = hssIntact, 'Close seal is intact');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit + 1, 'Close writes one audit row');
+end;
+
+procedure TestCloseRefusesMissingFacts;
+var
+  H: THypothesis;
+  Item: TItem;
+  BeforeAudit, BeforeHistory: Integer;
+begin
+  H := ApprovedHypothesis;
+  BeforeAudit := HypothesisAuditCount(H.Id);
+  BeforeHistory := Length(Model.Get(Notebook.Principal, H.Id).History);
+  ExpectRefusal(hrNeedsEvidence,
     procedure
     begin
-      Gates.ReturnForRework(Notebook.Principal, 0, H.Id, H.Version, '');
+      Gates.Close(Notebook.Principal, 0, H.Id, H.Version, 'Found it', hoSupported);
     end);
-  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Blank return writes no audit');
-  Gates.ReturnForRework(Notebook.Principal, 0, H.Id, H.Version, 'Human rework reason');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Missing evidence writes no audit');
+  Item := AddSpecimen(OwnProject.Id);
+  Model.AttachRun(Notebook.Principal, H.Id, Item.Id, hrrRun);
+  Model.CiteEvidence(Notebook.Principal, H.Id, Item.Id, 0, 0, 'Evidence');
   H := THypothesisModel.Load(Notebook.Manager, H.Id);
-  Check(H.Status = hsApproved, 'Return keeps the normal approved rework state');
-  Check(H.ContentHash = '', 'Returned conclusion is not sealed');
+  BeforeAudit := HypothesisAuditCount(H.Id);
+  ExpectRefusal(hrNeedsConclusion,
+    procedure
+    begin
+      Gates.Close(Notebook.Principal, 0, H.Id, H.Version, '  ', hoSupported);
+    end);
+  Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsApproved,
+    'Refused close keeps the status');
+  Check(Length(Model.Get(Notebook.Principal, H.Id).History) = BeforeHistory,
+    'Refused close writes no history');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Refused close writes no audit');
+end;
+
+procedure TestCloseStaleVersionWritesNothing;
+var
+  H: THypothesis;
+  Item: TItem;
+  OtherManager: TObjectManager;
+  OtherModel: THypothesisModel;
+  BeforeAudit, BeforeHistory: Integer;
+begin
+  H := ApprovedWithEvidence(Item);
+  BeforeHistory := Length(Model.Get(Notebook.Principal, H.Id).History);
+  OtherManager := TObjectManager.Create(Notebook.Connection);
+  try
+    OtherModel := THypothesisModel.Create(OtherManager, Notebook.AccessPolicy);
+    try
+      OtherModel.CiteEvidence(Notebook.Principal, H.Id, Item.Id, 0, 0, 'Second');
+    finally
+      OtherModel.Free;
+    end;
+  finally
+    OtherManager.Free;
+  end;
+  BeforeAudit := HypothesisAuditCount(H.Id);
+  ExpectException(EHypothesisConflict,
+    procedure
+    begin
+      Gates.Close(Notebook.Principal, 0, H.Id, H.Version, 'Found it', hoSupported);
+    end);
+  Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsApproved,
+    'Stale close keeps the status');
+  Check(Length(Model.Get(Notebook.Principal, H.Id).History) = BeforeHistory,
+    'Stale close writes no history');
+  Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Stale close writes no audit');
+end;
+
+procedure TestCloseRefusesForeignAuthor;
+var
+  H: THypothesis;
+  Item: TItem;
+  Foreign: TUser;
+begin
+  H := ApprovedWithEvidence(Item);
+  Foreign := AddForeignUser;
+  H.CreatedBy := Foreign.Id;
+  Notebook.Manager.Flush;
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  ExpectException(EHypothesisNotApprover,
+    procedure
+    begin
+      Gates.Close(Notebook.Principal, 0, H.Id, H.Version, 'Found it', hoSupported);
+    end);
+  Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsApproved,
+    'Foreign close keeps the status');
+end;
+
+procedure TestSelfReviewClosesSubmittedConclusion;
+var
+  H: THypothesis;
+  Item: TItem;
+begin
+  H := ApprovedWithEvidence(Item);
+  Model.SubmitConclusion(Notebook.Principal, 0, H.Id, H.Version, 'Conclusion', hoSupported);
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Gates.Accept(Notebook.Principal, 0, H.Id, H.Version, '');
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Check(H.Status = hsAccepted, 'Accept without comment executes');
+  Check(THypothesisModel.SealStateOf(Notebook.Manager, H) = hssIntact, 'Accept seal is intact');
+end;
+
+procedure ExecuteFixtureSql(const ASql: string);
+var
+  Statement: IDBStatement;
+begin
+  Statement := Notebook.Connection.CreateStatement;
+  Statement.SetSQLCommand(ASql);
+  Statement.Execute;
+end;
+
+procedure TestAcceptChecksStoredFacts;
+var
+  H: THypothesis;
+  Item: TItem;
+begin
+  H := ApprovedWithEvidence(Item);
+  Model.SubmitConclusion(Notebook.Principal, 0, H.Id, H.Version, 'Conclusion', hoSupported);
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  ExecuteFixtureSql('DELETE FROM HypothesisEvidence WHERE HypothesisId = ' + IntToStr(H.Id));
+  ExpectRefusal(hrNeedsEvidence,
+    procedure
+    begin
+      Gates.Accept(Notebook.Principal, 0, H.Id, H.Version, '');
+    end);
+  Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsInReview,
+    'Refused accept keeps the status');
+end;
+
+procedure TestAcceptRefusesPlannedUntilConfirmed;
+var
+  H: THypothesis;
+  Run, Child: TItem;
+  Manual: unit_Item.TValue;
+  OtherManager: TObjectManager;
+  Items: TItemModel;
+begin
+  H := ApprovedHypothesis;
+  Run := AddSpecimen(OwnProject.Id);
+  Child := AddChild(Run);
+  Manual := AddValueOfKind(Child, vskManual);
+  Model.AttachRun(Notebook.Principal, H.Id, Run.Id, hrrRun);
+  Model.CiteEvidence(Notebook.Principal, H.Id, Child.Id, 0, Manual.Id, '');
+  ExecuteFixtureSql('UPDATE DataValues SET SourceKind = ' + IntToStr(Ord(vskPlanned)) +
+    ' WHERE Id = ' + IntToStr(Manual.Id));
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  Model.SubmitConclusion(Notebook.Principal, 0, H.Id, H.Version, 'Conclusion', hoSupported);
+  H := THypothesisModel.Load(Notebook.Manager, H.Id);
+  ExpectRefusal(hrPlannedValue,
+    procedure
+    begin
+      Gates.Accept(Notebook.Principal, 0, H.Id, H.Version, '');
+    end);
+  OtherManager := TObjectManager.Create(Notebook.Connection);
+  try
+    Items := TItemModel.Create(OtherManager);
+    try
+      Check(Items.ConfirmPlannedValues(Notebook.Principal.Id, Child.Id) = 1,
+        'Planned value is confirmed');
+    finally
+      Items.Free;
+    end;
+  finally
+    OtherManager.Free;
+  end;
+  Gates.Accept(Notebook.Principal, 0, H.Id, H.Version, '');
+  Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsAccepted,
+    'Accept passes after confirmation');
+end;
+
+procedure TestStrictPolicyKeepsCommercialGates;
+var
+  Strict: THypothesisGateModel;
+  H: THypothesis;
+  Item: TItem;
+  BeforeAudit, BeforeHistory: Integer;
+begin
+  Strict := THypothesisGateModel.Create(Notebook.Manager,
+    TStrictPolicy.Create(Notebook.AccessPolicy));
+  try
+    H := ApprovedWithEvidence(Item);
+    BeforeAudit := HypothesisAuditCount(H.Id);
+    BeforeHistory := Length(Model.Get(Notebook.Principal, H.Id).History);
+    ExpectException(EHypothesisNotApprover,
+      procedure
+      begin
+        Strict.Close(Notebook.Principal, 0, H.Id, H.Version, 'Found it', hoSupported);
+      end);
+    Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsApproved,
+      'Strict close keeps the status');
+    Check(Length(Model.Get(Notebook.Principal, H.Id).History) = BeforeHistory,
+      'Strict close writes no history');
+    Check(HypothesisAuditCount(H.Id) = BeforeAudit, 'Strict close writes no audit');
+
+    H := NewProposal;
+    ExpectRefusal(hrNeedsComment,
+      procedure
+      begin
+        Strict.Reject(Notebook.Principal, 0, H.Id, H.Version, '');
+      end);
+    Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsProposed,
+      'Strict reject without comment keeps the status');
+
+    H := ApprovedWithEvidence(Item);
+    Model.SubmitConclusion(Notebook.Principal, 0, H.Id, H.Version, 'Conclusion', hoSupported);
+    H := THypothesisModel.Load(Notebook.Manager, H.Id);
+    ExpectRefusal(hrNeedsComment,
+      procedure
+      begin
+        Strict.ReturnForRework(Notebook.Principal, 0, H.Id, H.Version, '');
+      end);
+    Check(THypothesisModel.Load(Notebook.Manager, H.Id).Status = hsInReview,
+      'Strict return without comment keeps the status');
+    Strict.Accept(Notebook.Principal, 0, H.Id, H.Version, 'Reviewed');
+    H := THypothesisModel.Load(Notebook.Manager, H.Id);
+    Check(H.Status = hsAccepted, 'Strict accept executes');
+    Check(THypothesisModel.SealStateOf(Notebook.Manager, H) = hssIntact,
+      'Strict accept seal is intact');
+  finally
+    Strict.Free;
+  end;
 end;
 
 procedure TestPrincipalProjectAndAuthorBoundaries;
@@ -386,11 +1000,12 @@ var
   Visible: TDictionary<Integer, Boolean>;
   Status: TProtocolStatusModel;
   Allowed: TArray<TValidationStatus>;
+  OwnSpecimen, ForeignSpecimen: TItem;
 begin
   Foreign := AddForeignUser;
   ForeignProject := Projects.AddProject('Foreign owned', '', Foreign);
-  AddSpecimen(OwnProject.Id);
-  AddSpecimen(ForeignProject.Id);
+  OwnSpecimen := AddSpecimen(OwnProject.Id);
+  ForeignSpecimen := AddSpecimen(ForeignProject.Id);
   Visible := Notebook.AccessPolicy.VisibleProjectIds(Notebook.Manager, nil);
   try
     Check((Visible <> nil) and (Visible.Count = 0), 'Invalid local user is never unrestricted');
@@ -404,6 +1019,19 @@ begin
     try
       Check(Results.Count = 1, 'Local search excludes foreign project matches');
       Check(Results[0].ProjectId = OwnProject.Id, 'Local search returns owned scientific data');
+    finally
+      Results.Free;
+    end;
+    Results := Search.Search(IntToStr(OwnSpecimen.Id));
+    try
+      Check((Results.Count = 1) and (Results[0].ItemId = OwnSpecimen.Id) and
+        (Results[0].MatchedField = 'ID'), 'Local search finds an item by its ID');
+    finally
+      Results.Free;
+    end;
+    Results := Search.Search(IntToStr(ForeignSpecimen.Id));
+    try
+      Check(Results.Count = 0, 'Local search by ID excludes foreign project items');
     finally
       Results.Free;
     end;
@@ -903,7 +1531,8 @@ end;
 begin
   RunTest('own human gates preserve local identity', TestOwnGatesKeepScientistIdentity);
   RunTest('evidence version state and acceptance seal', TestEvidenceVersionStateAndSeal);
-  RunTest('rejection and rework need comments', TestRejectAndReturnRequireComments);
+  RunTest('self-review discard and return need no comment', TestSelfReviewDiscardAndReturnWithoutComment);
+  RunTest('local eligibility is self-review', TestLocalEligibilityIsSelfReview);
   RunTest('principal project and author boundaries', TestPrincipalProjectAndAuthorBoundaries);
   RunTest('local search and protocol review scope', TestLocalSearchScopeAndProtocolReview);
   RunTest('local review ignores team settings', TestLocalReviewIgnoresTeamSettings);
@@ -914,6 +1543,20 @@ begin
   RunTest('atomic protocol version state and comment rules', TestAtomicProtocolVersionStateAndCommentRules);
   RunTest('atomic protocol current read-only facts', TestAtomicProtocolCurrentReadonlyFacts);
   RunTest('atomic protocol audit failure rolls back', TestAtomicProtocolAuditFailureRollsBack);
+  RunTest('cite accepts run subtree', TestCiteAcceptsRunSubtree);
+  RunTest('cite refuses outside attached subtree', TestCiteRefusesOutsideAttachedSubtree);
+  RunTest('cite refuses under deleted parent', TestCiteRefusesUnderDeletedParent);
+  RunTest('cite refuses planned value', TestCiteRefusesPlannedValue);
+  RunTest('attach run other project code', TestAttachRunOtherProjectCode);
+  RunTest('make run changes role', TestMakeRunChangesRole);
+  RunTest('close seals in one step', TestCloseSealsInOneStep);
+  RunTest('close refuses missing facts', TestCloseRefusesMissingFacts);
+  RunTest('close stale version writes nothing', TestCloseStaleVersionWritesNothing);
+  RunTest('close refuses foreign author', TestCloseRefusesForeignAuthor);
+  RunTest('self-review accepts submitted conclusion', TestSelfReviewClosesSubmittedConclusion);
+  RunTest('accept checks stored facts', TestAcceptChecksStoredFacts);
+  RunTest('accept refuses planned until confirmed', TestAcceptRefusesPlannedUntilConfirmed);
+  RunTest('non-self-review policy keeps commercial gates', TestStrictPolicyKeepsCommercialGates);
   WriteLn('Passed: ', Passed, '; Failed: ', Failed);
   if Failed <> 0 then
     ExitCode := 1;

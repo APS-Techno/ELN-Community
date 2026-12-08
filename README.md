@@ -6,8 +6,8 @@ APS-owned source, scientific templates, artwork, resources and documentation are
 
 ## Install ELN Community
 
-The latest Windows release is [ELN Community 2.3.0.55](https://github.com/APS-Techno/ELN-Community/releases/tag/v2.3.0.55).
-Download `ELNCommunitySetup-2.3.0.55.exe` from that release.
+The latest Windows release is [ELN Community 2.5.0.97](https://github.com/APS-Techno/ELN-Community/releases/tag/v2.5.0.97).
+Download `ELNCommunitySetup-2.5.0.97.exe` from that release.
 The installer is unsigned. Use the release's `SHA256SUMS.txt` to check the download.
 The installer contains the Win64 Desktop application, its selected viewers and the MCP server (`ELNCommunityMCP.exe`).
 

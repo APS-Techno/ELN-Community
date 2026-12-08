@@ -7,6 +7,7 @@ uses
   System.Generics.Collections, Vcl.Forms, Vcl.Controls, Vcl.StdCtrls,
   Vcl.ExtCtrls, Vcl.Menus, Vcl.Dialogs, RzCommon, RzPanel, RzSplit, RzStatus,
   frame_ProjectsPanel, frame_ItemTree, frame_ContentViewer, frame_Dashboard,
+  frm_HypothesesWindow, frm_SeriesWindow,
   unit_ELNThumbnailList, unit_PreviewMessages, unit_LocalNotebook,
   unit_NotebookSettings, unit_ELNPluginCore, unit_SearchPassages,
   unit_SemanticSearchApi, unit_SemanticSearchService;
@@ -76,6 +77,7 @@ type
     miNavigate: TMenuItem;
     miSearch: TMenuItem;
     miGoTo: TMenuItem;
+    miGoToValue: TMenuItem;
     miNavigateSep: TMenuItem;
     miDashboard: TMenuItem;
     miTools: TMenuItem;
@@ -152,6 +154,8 @@ type
     FSearchSource: ISearchDocumentSource;
     FSearchReader: IFileContentReader;
     FSearchSetupError: string;
+    FHypothesesWindow: TfrmHypothesesWindow;
+    FSeriesWindow: TfrmSeriesWindow;
     procedure StartSemanticSearch;
     procedure ReleaseSemanticSearch;
     procedure OpenSearch;
@@ -180,10 +184,9 @@ type
     procedure InitializeCatalogs(Fresh: Boolean);
     procedure ApplyAppearance;
     procedure NavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
+    procedure WindowNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
     procedure OpenHypotheses(Sender: TObject; ProjectId, HypothesisId: Integer);
     procedure OpenSeries(Sender: TObject; ProjectId, SeriesId: Integer);
-    procedure SeriesNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
-    procedure HypothesesNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
     procedure RunsChanged(Sender: TObject);
     procedure SeriesItemsChanged(Sender: TObject);
     procedure DecisionsChanged(Sender: TObject);
@@ -317,12 +320,14 @@ begin
   frmItems.OnOpenSeries := OpenSeries;
   frmItems.OnPrepareFile := PrepareFile;
   frmItems.OnHypothesisDecisionsChanged := DecisionsChanged;
-  frmContentViewer.frmHypotheses.OnNavigateItem := HypothesesNavigateItem;
-  frmContentViewer.frmSeries.OnNavigateItem := SeriesNavigateItem;
-  frmContentViewer.frmSeries.OnItemsChanged := SeriesItemsChanged;
-  frmContentViewer.frmHypotheses.OnRunsChanged := RunsChanged;
-  frmContentViewer.frmHypotheses.OnDecisionsChanged := DecisionsChanged;
-  frmContentViewer.frmHypotheses.OnGetSelectedItemId := frmItems.SelectedItemId;
+  FHypothesesWindow := TfrmHypothesesWindow.Create(Self);
+  FHypothesesWindow.View.OnNavigateItem := WindowNavigateItem;
+  FHypothesesWindow.View.OnRunsChanged := RunsChanged;
+  FHypothesesWindow.View.OnDecisionsChanged := RunsChanged;
+  FHypothesesWindow.View.OnGetSelectedItemId := frmItems.SelectedItemId;
+  FSeriesWindow := TfrmSeriesWindow.Create(Self);
+  FSeriesWindow.View.OnNavigateItem := WindowNavigateItem;
+  FSeriesWindow.View.OnItemsChanged := SeriesItemsChanged;
   TConflictHandler.OnConflict := function(const Text: string): TConflictResolution
     begin Result := ShowConflictDialog(Text); end;
   spMain.Percent := FSettings.LoadUIValue('CommunityMain', 'ProjectsPercent', spMain.Percent);
@@ -401,6 +406,7 @@ begin
   miData.Enabled := Opened;
   miSearch.Enabled := Opened;
   miGoTo.Enabled := Opened;
+  miGoToValue.Enabled := Opened;
   miDashboard.Enabled := Opened;
   miAnalysis.Enabled := Opened;
   miUnits.Enabled := Opened;
@@ -485,8 +491,21 @@ begin
       Model.Storage, FStorageRoot, FWorkingRoot);
     InstallElnFileEnumerator;
     InstallElnAnalysisSettings;
-    InstallElnLinkHandler(procedure(ProjectId, FolderId, ItemId: Integer)
-      begin NavigateItem(Self, ProjectId, FolderId, ItemId); end);
+    InstallElnLinkHandler(
+      procedure(ProjectId, FolderId, ItemId: Integer)
+      begin
+        NavigateItem(Self, ProjectId, FolderId, ItemId);
+      end,
+      procedure(ProjectId, FolderId, ItemId, ValueId: Integer)
+      begin
+        NavigateItem(Self, ProjectId, FolderId, ItemId);
+        // The link may come from a WebView2 event handler; a modal dialog there is unsupported reentrancy.
+        TThread.ForceQueue(nil,
+          procedure
+          begin
+            frmItems.EditItemAtValue(ValueId);
+          end);
+      end);
     frmProjects.Init;
     frmItems.Init(FileThumbnailList, frmContentViewer, spRight);
     frmItems.SetShowItemIDs(FSettings.ShowItemIDs);
@@ -662,6 +681,10 @@ begin
   ReleaseSemanticSearch;
   FSearchSetupError := '';
   frmContentViewer.ResetSession;
+  if Assigned(FHypothesesWindow) then
+    FHypothesesWindow.ResetSession;
+  if Assigned(FSeriesWindow) then
+    FSeriesWindow.ResetSession;
   frmDashboard.ClearEntities;
   frmItems.ResetSession;
   frmProjects.ResetSession;
@@ -689,18 +712,18 @@ begin
   except
     on ELocalNotebookUpgradeRequired do
       if MessageDlg('The notebook' + sLineBreak + DatabasePath + sLineBreak +
-        'needs an upgrade to notebook format 6, the only format this version opens.' +
+        'needs an upgrade to notebook format 7, the only format this version opens.' +
         sLineBreak + sLineBreak +
         'The upgrade first copies the database beside it as a backup, then ' +
-        'adds value mappings, conversion provenance, Derived value storage ' +
-        'and experiment series. Older ELN Community versions cannot open the ' +
+        'adds value mappings, conversion provenance, Derived value storage, ' +
+        'experiment series and value revision history. Older ELN Community versions cannot open the ' +
         'upgraded notebook.' +
         sLineBreak + sLineBreak + 'Upgrade the notebook now?',
         mtConfirmation, [mbYes, mbNo], 0, mbNo) <> mrYes then
         Exit(nil);
   end;
   BackupPath := TLocalNotebook.Upgrade(DatabasePath);
-  MessageDlg('The notebook now uses format 6. The original copy is kept at:' +
+  MessageDlg('The notebook now uses format 7. The original copy is kept at:' +
     sLineBreak + BackupPath, mtInformation, [mbOK], 0);
   Result := TLocalNotebook.Open(DatabasePath, StorageRoot);
 end;
@@ -1143,28 +1166,22 @@ begin
   if ItemId > 0 then frmItems.SelectItem(ItemId);
 end;
 
+procedure TfrmCommunityMain.WindowNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
+begin
+  NavigateItem(Sender, ProjectId, FolderId, ItemId);
+  if WindowState = wsMinimized then
+    WindowState := wsNormal;
+  BringToFront;
+end;
+
 procedure TfrmCommunityMain.OpenHypotheses(Sender: TObject; ProjectId, HypothesisId: Integer);
 begin
-  frmContentViewer.ShowHypotheses(ProjectId, HypothesisId);
+  FHypothesesWindow.Open(ProjectId, HypothesisId);
 end;
 
 procedure TfrmCommunityMain.OpenSeries(Sender: TObject; ProjectId, SeriesId: Integer);
 begin
-  frmContentViewer.ShowSeries(ProjectId, SeriesId);
-end;
-
-procedure TfrmCommunityMain.SeriesNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
-begin
-  NavigateItem(Sender, ProjectId, FolderId, ItemId);
-  if not frmContentViewer.SeriesShowing then
-    frmContentViewer.ReturnToSeries;
-end;
-
-procedure TfrmCommunityMain.HypothesesNavigateItem(Sender: TObject; ProjectId, FolderId, ItemId: Integer);
-begin
-  NavigateItem(Sender, ProjectId, FolderId, ItemId);
-  if not frmContentViewer.HypothesesShowing then
-    frmContentViewer.ReturnToHypotheses;
+  FSeriesWindow.Open(ProjectId, SeriesId);
 end;
 
 procedure TfrmCommunityMain.RunsChanged(Sender: TObject);
@@ -1225,6 +1242,7 @@ begin
     18: if TdlgTagManager.ShowTagEditor then frmItems.btnRefreshClick(Self);
     20: OpenSearch;
     21: TdlgGoToItem.Execute;
+    32: TdlgGoToItem.Execute(gtValue);
     22: begin frmDashboard.LoadData(Model.User.Role); frmContentViewer.ShowDashboard; end;
     23: begin
       if Model.LastProject <= 0 then raise Exception.Create('Select a project first');

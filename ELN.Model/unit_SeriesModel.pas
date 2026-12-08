@@ -35,18 +35,6 @@ type
     Failed: Boolean;
   end;
 
-  TSeriesSlotInfo = record
-    SlotId: Integer;
-    Levels: TSeriesPoint;
-    Origin: TSeriesSlotOrigin;
-    ValidItemId: Integer;
-  end;
-
-  TSeriesPlanInfo = record
-    Plan: TSeriesPlan;
-    Slots: TArray<TSeriesSlotInfo>;
-  end;
-
   TSeriesDepositionDraft = record
     Title, Description, Properties: string;
     ActionTypeId, EquipmentId: Integer;

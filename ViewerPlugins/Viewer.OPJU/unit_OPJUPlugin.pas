@@ -9,13 +9,15 @@ uses
 
 type
 
-  TELNOPJUViewerPlugin = class(TELNBaseViewerPlugin, IPreviewProvider)
+  TELNOPJUViewerPlugin = class(TELNBaseViewerPlugin, IPreviewProvider, IReaderIdentity)
   protected
     function CreateViewerFrame: TFrame; override;
     function GetParams: TPluginParams; override;
   public
     function LoadFromFile(const AFileName: string): Boolean; override;
     function GetPreview(MaxWidth, MaxHeight: Integer): TBitmap;
+    function GetReaderId: string;
+    function GetReaderVersion: string;
   end;
 
   procedure Register;
@@ -42,6 +44,16 @@ end;
 function TELNOPJUViewerPlugin.CreateViewerFrame: TFrame;
 begin
   Result := TframeOPJUViewer.Create(nil);
+end;
+
+function TELNOPJUViewerPlugin.GetReaderId: string;
+begin
+  Result := 'aps.opju';
+end;
+
+function TELNOPJUViewerPlugin.GetReaderVersion: string;
+begin
+  Result := '1';
 end;
 
 function TELNOPJUViewerPlugin.GetParams: TPluginParams;

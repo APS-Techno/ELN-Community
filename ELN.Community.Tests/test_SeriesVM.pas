@@ -37,6 +37,7 @@ type
     FPower, FThickness, FArFlow, FPressure: TValueType;
     function NewType(const ASymbol, ATitle, AUnits: string): TValueType;
     function PlanWith(const AFactors: array of TValueType): TSeriesPlan;
+    function DesignPlan(const AFactors: array of TValueType): TSeriesPlan;
     function RowOfSlot(ASlotId: Integer): Integer;
     function RowAtPower(ALevel: Double): Integer;
     function SlotAtPower(ALevel: Double): Integer;
@@ -62,6 +63,8 @@ type
     [Test] procedure ConfirmPlannedRefusesSignedDeposition;
     [Test] procedure PlotUsesTheDataHitOfAMixedCell;
     [Test] procedure FailedRowsAreNotPlotted;
+    [Test] procedure NewSeriesWithTaguchiL9CreatesNineSlots;
+    [Test] procedure FactorEffectsRanksFactorsOnL4Series;
   end;
 
 implementation
@@ -71,7 +74,7 @@ uses
   Aurelius.Types.Nullable,
   unit_Project, unit_ProjectModel, unit_Item, unit_ItemTypes, unit_Series,
   unit_SeriesColumn, unit_SeriesSlot, unit_SignatureModel,
-  unit_SeriesPlanInput;
+  unit_SeriesPlanInput, unit_SeriesTaguchi;
 
 const
   Password = 'Synthetic-Series-VM-Only!';
@@ -190,37 +193,39 @@ procedure TSeriesPlanInputTests.LevelsConvertUnitsBeforeTheRepeatCheck;
 var
   L: TArray<Double>;
   P: TArray<TSeriesPoint>;
-  E: string;
+  E, S: string;
 begin
   Assert.IsTrue(TryParseLevels('100 mTorr; 0.2 Torr', 'mTorr', English, L, E), E);
   Assert.AreEqual(200.0, L[1], 1e-9);
   Assert.IsFalse(TryParseLevels('100 mTorr; 0.1 Torr', 'mTorr', English, L, E));
   Assert.AreEqual('The level 0.1 Torr is listed twice.', E);
-  Assert.IsTrue(BuildPlanPoints('1 kW; 2 kW|10', ['W', 'sccm'], nil, English, P, E), E);
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '1 kW; 2 kW|10', ['W', 'sccm'], nil, English,
+    P, S, E), E);
   Assert.AreEqual(2000.0, P[1][0], 1e-9);
 end;
 
 procedure TSeriesPlanInputTests.OneFactorMakesOnePointPerLevel;
 var
   P: TArray<TSeriesPoint>;
-  E: string;
+  E, S: string;
 begin
-  Assert.IsTrue(BuildPlanPoints('300; 100', ['W'], nil, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '300; 100', ['W'], nil, English, P, S, E));
   Assert.AreEqual<NativeInt>(2, Length(P));
   Assert.AreEqual(300.0, P[0][0], 0.0);
   Assert.AreEqual(100.0, P[1][0], 0.0);
-  Assert.IsTrue(BuildPlanPoints('300; 100', [], nil, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '300; 100', [], nil, English, P, S, E));
   Assert.AreEqual<NativeInt>(0, Length(P), 'no factor, no points');
-  Assert.IsFalse(BuildPlanPoints('1|2', ['W'], nil, English, P, E));
+  Assert.IsFalse(BuildSeriesPoints(spdGrid, '1|2', ['W'], nil, English, P, S, E));
   Assert.AreEqual('Enter the levels of each factor.', E);
 end;
 
 procedure TSeriesPlanInputTests.TwoFactorsMakeAGridWithFirstFactorSlowest;
 var
   P: TArray<TSeriesPoint>;
-  E: string;
+  E, S: string;
 begin
-  Assert.IsTrue(BuildPlanPoints('1; 2|10; 20', ['W', 'sccm'], nil, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '1; 2|10; 20', ['W', 'sccm'], nil, English,
+    P, S, E));
   Assert.AreEqual<NativeInt>(4, Length(P));
   Assert.AreEqual(1.0, P[0][0], 0.0);
   Assert.AreEqual(10.0, P[0][1], 0.0);
@@ -234,11 +239,12 @@ procedure TSeriesPlanInputTests.ExistingPointsAreSkipped;
 var
   P: TArray<TSeriesPoint>;
   Known: TArray<TSeriesPoint>;
-  E: string;
+  E, S: string;
 begin
   SetLength(Known, 1);
   Known[0] := [1.0, 10.0];
-  Assert.IsTrue(BuildPlanPoints('1; 2|10; 20', ['W', 'sccm'], Known, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '1; 2|10; 20', ['W', 'sccm'], Known, English,
+    P, S, E));
   Assert.AreEqual<NativeInt>(3, Length(P));
   Assert.AreEqual(1.0, P[0][0], 0.0);
   Assert.AreEqual(20.0, P[0][1], 0.0);
@@ -247,13 +253,13 @@ end;
 procedure TSeriesPlanInputTests.GridNeedsBothListsOrNeither;
 var
   P: TArray<TSeriesPoint>;
-  E: string;
+  E, S: string;
 begin
-  Assert.IsFalse(BuildPlanPoints('1; 2|', ['W', 'sccm'], nil, English, P, E));
+  Assert.IsFalse(BuildSeriesPoints(spdGrid, '1; 2|', ['W', 'sccm'], nil, English, P, S, E));
   Assert.AreEqual('Enter levels for both factors, or leave both empty.', E);
-  Assert.IsTrue(BuildPlanPoints('', ['W', 'sccm'], nil, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '', ['W', 'sccm'], nil, English, P, S, E));
   Assert.AreEqual<NativeInt>(0, Length(P));
-  Assert.IsTrue(BuildPlanPoints('|', ['W', 'sccm'], nil, English, P, E));
+  Assert.IsTrue(BuildSeriesPoints(spdGrid, '|', ['W', 'sccm'], nil, English, P, S, E));
   Assert.AreEqual<NativeInt>(0, Length(P));
   Assert.AreEqual('1|2', JoinLevelLists(['1', '2']));
 end;
@@ -650,6 +656,94 @@ begin
   Row := RowAtPower(200);
   Assert.AreEqual(1, FVM.PointsWaiting([PowerColumn]));
   Assert.IsTrue(raConfirm in FVM.RowActions(Row));
+end;
+
+function TSeriesVMTests.DesignPlan(const AFactors: array of TValueType): TSeriesPlan;
+var
+  I: Integer;
+begin
+  Result := Default(TSeriesPlan);
+  SetLength(Result.Factors, Length(AFactors));
+  for I := 0 to High(AFactors) do
+    Result.Factors[I].ValueTypeId := AFactors[I].Id;
+  SetLength(Result.Responses, 1);
+  Result.Responses[0].ValueTypeId := FThickness.Id;
+end;
+
+procedure TSeriesVMTests.NewSeriesWithTaguchiL9CreatesNineSlots;
+const
+  L9: array[0..8, 0..3] of Integer = (
+    (1, 1, 1, 1), (1, 2, 2, 2), (1, 3, 3, 3),
+    (2, 1, 2, 3), (2, 2, 3, 1), (2, 3, 1, 2),
+    (3, 1, 3, 2), (3, 2, 1, 3), (3, 3, 2, 1));
+  LEVELS: array[0..3, 0..2] of Double = (
+    (100, 200, 300), (1, 2, 3), (10, 20, 30), (50, 100, 150));
+var
+  Bias: TValueType;
+  Slots: TArray<TSeriesSlotInfo>;
+  I, K: Integer;
+begin
+  Bias := NewType('BI', 'Bias', 'V');
+  FNotebook.Manager.Flush;
+  FVM.NewSeries('Screening', '', DesignPlan([FPower, FPressure, FArFlow, Bias]),
+    '100; 200; 300|1; 2; 3|10; 20; 30|50; 100; 150', spdTaguchi);
+  Slots := FVM.Plan.Slots;
+  Assert.AreEqual<NativeInt>(9, Length(Slots));
+  for I := 0 to 8 do
+    for K := 0 to 3 do
+      Assert.AreEqual(LEVELS[K, L9[I, K] - 1], Slots[I].Levels[K], 1e-9,
+        Format('run %d factor %d', [I + 1, K + 1]));
+end;
+
+procedure TSeriesVMTests.FactorEffectsRanksFactorsOnL4Series;
+var
+  Slots: TArray<TSeriesSlotInfo>;
+  S: TSeriesSlotInfo;
+  Draft: TSeriesDepositionDraft;
+  Item, YCol, Deviated: Integer;
+  Thickness: Double;
+  V: unit_Item.TValue;
+  Effects: TArray<TSeriesFactorEffect>;
+begin
+  FVM.NewSeries('Screening', '', DesignPlan([FPower, FPressure, FArFlow]),
+    '100; 200|2; 4|10; 20', spdTaguchi);
+  Slots := FVM.Plan.Slots;
+  Assert.AreEqual<NativeInt>(4, Length(Slots));
+  for S in Slots do
+  begin
+    Draft := Default(TSeriesDepositionDraft);
+    Draft.Title := 'Run ' + IntToStr(S.SlotId);
+    Item := FVM.MakeDeposition(S.SlotId, Draft);
+    FVM.ConfirmPlanned(Item);
+    Thickness := 10;
+    if S.Levels[0] > 150 then
+      Thickness := Thickness + 10;
+    if S.Levels[1] > 3 then
+      Thickness := Thickness + 2;
+    V := unit_Item.TValue.Create;
+    V.Item := FNotebook.Manager.Find<TItem>(Item);
+    V.ValueType := FThickness;
+    V.RecType := TRecType.TEST_RESULT;
+    V.Value := Thickness;
+    V.CreatedDate := Now;
+    FNotebook.Manager.Save(V);
+    FNotebook.Manager.Flush;
+  end;
+  FVM.Reload;
+  YCol := FVM.Table.ColumnIndex(TRecType.TEST_RESULT, FThickness.Id, '');
+  Assert.IsTrue(YCol >= 0, 'thickness column');
+  Effects := FVM.FactorEffects(YCol, Deviated);
+  Assert.AreEqual(0, Deviated);
+  Assert.AreEqual<NativeInt>(3, Length(Effects));
+  Assert.AreEqual(PowerColumn, Effects[0].FactorColumn);
+  Assert.AreEqual(11.0, Effects[0].Levels[0].Mean, 1e-9);
+  Assert.AreEqual(21.0, Effects[0].Levels[1].Mean, 1e-9);
+  Assert.AreEqual(10.0, Effects[0].Delta, 1e-9);
+  Assert.AreEqual(1, Effects[0].Rank);
+  Assert.AreEqual(2.0, Effects[1].Delta, 1e-9);
+  Assert.AreEqual(2, Effects[1].Rank);
+  Assert.AreEqual(0.0, Effects[2].Delta, 1e-9);
+  Assert.AreEqual(3, Effects[2].Rank);
 end;
 
 initialization

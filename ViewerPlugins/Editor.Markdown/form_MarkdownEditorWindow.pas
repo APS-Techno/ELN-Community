@@ -10,7 +10,7 @@ uses
   Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.ExtCtrls,
   Vcl.Dialogs, Vcl.Clipbrd, Vcl.Imaging.PngImage,
   RzPanel, RzButton, RzRadGrp, RzStatus, RzCommon,
-  SynEdit,
+  SynEdit, SynEditTypes,
   unit_SynHighlighterMd,
   unit_MarkdownFormatting,
   unit_ELNPluginCore,

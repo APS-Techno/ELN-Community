@@ -14,6 +14,8 @@ uses
   unit_ValueSource;
 
 type
+  TItemEditBlock = (iebNone, iebReadOnly, iebNoWrite, iebSigned);
+
   TItemTreeVM = class
   private
     FItemModel: TItemModel;
@@ -85,6 +87,9 @@ type
     property ProjectAccess: TProjectAccess read FProjectAccess;
     function IsReadOnly: Boolean;
     function CanEdit: Boolean;
+    function EditBlock(AItem: TItem): TItemEditBlock;
+    function IsValueStale(AValueId: Integer): Boolean;
+    function ReloadStaleValue(AValueId: Integer): Boolean;
     function UserId: Integer;
 
     procedure SetHypothesisManager(AManager: TObjectManager);
@@ -140,7 +145,7 @@ implementation
 uses
   System.StrUtils, System.Variants,
   Aurelius.Criteria.Base, Aurelius.Criteria.Linq, Aurelius.Criteria.Projections,
-  unit_HypothesisModel;
+  unit_HypothesisModel, unit_SearchModel;
 
 
 constructor TItemTreeVM.Create(
@@ -226,6 +231,34 @@ end;
 function TItemTreeVM.CanEdit: Boolean;
 begin
   Result := FAccess.CanWrite(FItemModel.Manager, FUserModel.CurrentUser, FProjectId);
+end;
+
+function TItemTreeVM.EditBlock(AItem: TItem): TItemEditBlock;
+begin
+  if IsReadOnly then
+    Result := iebReadOnly
+  else if not FAccess.CanWrite(FItemModel.Manager, FUserModel.CurrentUser, AItem.ProjectID) then
+    Result := iebNoWrite
+  else if IsItemSignedCheck(FItemModel.Manager, AItem.Id) then
+    Result := iebSigned
+  else
+    Result := iebNone;
+end;
+
+function TItemTreeVM.IsValueStale(AValueId: Integer): Boolean;
+var
+  V: TValue;
+begin
+  V := FItemModel.Manager.Find<TValue>(AValueId);
+  Result := Assigned(V) and Assigned(V.Item) and (V.Item.Values.IndexOf(V) < 0);
+end;
+
+function TItemTreeVM.ReloadStaleValue(AValueId: Integer): Boolean;
+begin
+  Result := IsValueStale(AValueId);
+  if not Result then Exit;
+  FItemModel.Manager.Evict(FItemModel.Manager.Find<TValue>(AValueId));
+  EvictCache;
 end;
 
 function TItemTreeVM.UserId: Integer;
@@ -615,12 +648,14 @@ function TItemTreeVM.ItemMatchesFilter(Item: TItem): Boolean;
 var
   E: TLabEntry;
   F: TFile;
+  Id: Integer;
 begin
   if FFilterText = '' then
     Exit(True);
 
   Result := ContainsText(Item.Title, FFilterText) or
-            ContainsText(Item.Description, FFilterText);
+            ContainsText(Item.Description, FFilterText) or
+            (TryParseItemId(Trim(FFilterText), Id) and (Item.Id = Id));
   if not Result then
     for E in EntriesOf(Item) do
       if (E is TProtocol) and ContainsText(TProtocol(E).Title, FFilterText) then

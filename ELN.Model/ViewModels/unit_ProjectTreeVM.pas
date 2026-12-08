@@ -305,9 +305,27 @@ end;
 procedure TProjectTreeVM.RefreshHypothesisBadges;
 var
   Fresh: TDictionary<Integer, THypProjectBadge>;
+  Gates: TGateEligibility;
+  SelfReview: Boolean;
+  Key: Integer;
+  B: THypProjectBadge;
 begin
+  Gates := FProjectsModel.Access.CreateGateEligibility(FProjectsModel.Manager,
+    FUsersModel.CurrentUser);
+  try
+    SelfReview := Gates.SelfReview;
+  finally
+    Gates.Free;
+  end;
   Fresh := HypothesisBadges(FProjectsModel.Manager, FUsersModel.CurrentUser,
     FProjectsModel.Access);
+  if SelfReview then
+    for Key in Fresh.Keys.ToArray do
+    begin
+      B := Fresh[Key];
+      B.Waiting := 0;
+      Fresh[Key] := B;
+    end;
   FHypBadges.Free;
   FHypBadges := Fresh;
 end;

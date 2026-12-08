@@ -50,6 +50,7 @@ type
     lblGroup: TLabel;
     cbGroup: TComboBox;
     chkTrend: TCheckBox;
+    chkLevelMeans: TCheckBox;
     lblY: TLabel;
     lblPlotNote: TLabel;
     clbY: TCheckListBox;
@@ -146,6 +147,7 @@ type
     procedure FillTable;
     procedure FillPlotOptions;
     procedure RebuildPlot;
+    procedure PlotLevelMeans(AXCol: Integer; const AYCols: TArray<Integer>);
     procedure UpdateControls;
     procedure ShowError(const AMessage: string);
     function SelectedStatusIs(const AStates: array of Integer): Boolean;
@@ -184,6 +186,7 @@ uses
   unit_Series,
   unit_SeriesColumn,
   unit_SeriesTable,
+  unit_SeriesTaguchi,
   unit_SeriesModel,
   unit_SeriesPlanInput,
   unit_DataModel,
@@ -590,6 +593,7 @@ begin
   chtPlot.BottomAxis.Title.Caption := '';
   chtPlot.LeftAxis.Title.Caption := '';
   chkTrend.Enabled := False;
+  cbGroup.Enabled := not chkLevelMeans.Checked;
   if (FVM = nil) or (FVM.SelectedIndex < 0) then
     Exit;
   chtPlot.Title.Text.Text := FVM.Series[FVM.SelectedIndex].Title;
@@ -610,6 +614,11 @@ begin
   if Length(YCols) = 0 then
   begin
     lblPlotNote.Caption := 'Tick a result column to plot.';
+    Exit;
+  end;
+  if chkLevelMeans.Checked then
+  begin
+    PlotLevelMeans(XCol, YCols);
     Exit;
   end;
 
@@ -751,6 +760,84 @@ begin
   end;
 end;
 
+procedure TframeSeries.PlotLevelMeans(AXCol: Integer; const AYCols: TArray<Integer>);
+var
+  Notes: TStringList;
+  Effects: TArray<TSeriesFactorEffect>;
+  Effect: TSeriesFactorEffect;
+  Level: TSeriesLevelMean;
+  Bars: TArray<TPlotPoint>;
+  NoteCols: TArray<Integer>;
+  P: TPlotPoint;
+  I, J, N, Used, Deviated, Waiting: Integer;
+  Found: Boolean;
+  DeltaText: string;
+begin
+  Notes := TStringList.Create;
+  try
+    NoteCols := [AXCol];
+    Waiting := FVM.PointsWaiting(NoteCols + AYCols);
+    if Waiting > 0 then
+      Notes.Add(Format('%d point(s) wait for confirmed values.', [Waiting]));
+    N := Min(Length(AYCols), MAX_GROUPS);
+    if Length(AYCols) > MAX_GROUPS then
+      Notes.Add('Showing the first 8 curves.');
+    Used := 0;
+    for I := 0 to N - 1 do
+    begin
+      Effects := FVM.FactorEffects(AYCols[I], Deviated);
+      Found := False;
+      Effect := Default(TSeriesFactorEffect);
+      for J := 0 to High(Effects) do
+        if Effects[J].FactorColumn = AXCol then
+        begin
+          Effect := Effects[J];
+          Found := True;
+        end;
+      if I = 0 then
+      begin
+        if not Found then
+          Notes.Add('Level means need a factor of the plan as X.')
+        else
+        begin
+          DeltaText := SeriesNumberText(Effect.Delta);
+          if FVM.Table.Columns[AYCols[0]].Units <> '' then
+            DeltaText := DeltaText + ' ' + FVM.Table.Columns[AYCols[0]].Units;
+          Notes.Add(Format('Delta = %s (rank %d of %d)',
+            [DeltaText, Effect.Rank, Length(Effects)]));
+          if Deviated > 0 then
+            Notes.Add(Format('%d point(s) differ from the plan and are left out ' +
+              'of level means.', [Deviated]));
+        end;
+      end;
+      Bars := nil;
+      for Level in Effect.Levels do
+      begin
+        FPool[I].AddXY(Level.Level, Level.Mean);
+        P.X := Level.Level;
+        P.Y := Level.Mean;
+        P.Tol := Level.Spread;
+        Bars := Bars + [P];
+      end;
+      FPool[I].Title := FVM.Table.Columns[AYCols[I]].Caption;
+      FBars[I] := Bars;
+      FPool[I].Active := True;
+      if Length(Bars) > 0 then
+        Inc(Used);
+    end;
+    chtPlot.BottomAxis.Title.Caption := ColumnCaption(AXCol);
+    if Length(AYCols) = 1 then
+      chtPlot.LeftAxis.Title.Caption := 'Mean of ' + ColumnCaption(AYCols[0])
+    else
+      chtPlot.LeftAxis.Title.Caption := 'Mean result';
+    if (Used = 0) and (Notes.Count = 0) then
+      Notes.Add('No row has a single value for these columns.');
+    lblPlotNote.Caption := Notes.Text.Trim;
+  finally
+    Notes.Free;
+  end;
+end;
+
 procedure TframeSeries.chtPlotAfterDraw(Sender: TObject);
 const
   CAP = 3;
@@ -846,6 +933,7 @@ procedure TframeSeries.btnNewClick(Sender: TObject);
 var
   Title, Purpose, Levels: string;
   Plan: TSeriesPlan;
+  Design: TSeriesPointDesign;
 begin
   if FVM = nil then
     Exit;
@@ -853,10 +941,11 @@ begin
   Purpose := '';
   Levels := '';
   Plan := Default(TSeriesPlan);
+  Design := spdGrid;
   while TdlgSeriesPlan.Execute(Model.Manager, FVM.ProjectId, Title, Purpose,
-    Plan, Levels, False) do
+    Plan, Levels, Design, False) do
   try
-    FVM.NewSeries(Title, Purpose, Plan, Levels);
+    FVM.NewSeries(Title, Purpose, Plan, Levels, Design);
     Exit;
   except
     on E: ESeriesError do
@@ -869,6 +958,7 @@ var
   Title, Purpose, Levels: string;
   Plan: TSeriesPlan;
   HasPoints: Boolean;
+  Design: TSeriesPointDesign;
 begin
   if (FVM = nil) or (FVM.SelectedIndex < 0) then
     Exit;
@@ -877,10 +967,14 @@ begin
   Plan := FVM.Plan.Plan;
   HasPoints := Length(FVM.Plan.Slots) > 0;
   Levels := '';
+  if Length(Plan.Factors) > MAX_GRID_FACTORS then
+    Design := spdTaguchi
+  else
+    Design := spdGrid;
   while TdlgSeriesPlan.Execute(Model.Manager, FVM.ProjectId, Title, Purpose,
-    Plan, Levels, HasPoints) do
+    Plan, Levels, Design, HasPoints) do
   try
-    FVM.SavePlan(Title, Purpose, Plan, Levels);
+    FVM.SavePlan(Title, Purpose, Plan, Levels, Design);
     Exit;
   except
     on E: ESeriesError do

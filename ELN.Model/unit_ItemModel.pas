@@ -127,6 +127,7 @@ uses
   System.Generics.Defaults,
   unit_AuditHelper,
   unit_AnalysisSettingsModel,
+  unit_ValueHistoryModel,
   unit_ViewerStateModel,
   Aurelius.Commands.Exceptions,
   unit_ConflictHandler,
@@ -481,6 +482,7 @@ begin
 
     Trans := FManager.Connection.BeginTransaction;
     try
+      RecordValueHistory(FManager, Val, 'Update', Stored, UserId);
       Val.ValueType := FManager.Find<TValueType>(ValueType.Id);
       Val.RecType := RecType;
       Val.Value := AValue;
@@ -519,23 +521,39 @@ end;
 procedure TItemModel.RemoveValue(Val: TValue; var Item: TItem; UserId: Integer);
 var
   ValId: Integer;
-  ReaderId: string;
+  ReaderId, StoredSnap: string;
   Analysis: TAnalysisSettingsModel;
+  Trans: IDBTransaction;
 begin
   if IsItemSignedCheck(FManager, Item.Id) then
     Exit;
 
   ValId := Val.Id;
   ReaderId := Val.ReaderId;
-  Item.Values.Remove(Val);
-  FManager.Remove(Val);
-  if not TConflictHandler.SafeFlush(FManager) then
-    Exit;
-  RecordAudit(FManager, aetValue, ValId, aoDelete, UserId,
-    'Removed value from item "' + Item.Title + '"');
   Analysis := TAnalysisSettingsModel.Create(FManager);
   try
-    Analysis.DeleteForValue(ReaderId, ValId);
+    Analysis.LoadSnapshot(Val, StoredSnap);
+    Trans := FManager.Connection.BeginTransaction;
+    try
+      RecordValueHistory(FManager, Val, 'Delete', StoredSnap, UserId);
+      Item.Values.Remove(Val);
+      FManager.Remove(Val);
+      if not TConflictHandler.SafeFlush(FManager) then
+      begin
+        Trans.Rollback;
+        Exit;
+      end;
+      RecordAudit(FManager, aetValue, ValId, aoDelete, UserId,
+        'Removed value from item "' + Item.Title + '"');
+      Analysis.DeleteForValue(ReaderId, ValId);
+      Trans.Commit;
+    except
+      try
+        Trans.Rollback;
+      except
+      end;
+      raise;
+    end;
   finally
     Analysis.Free;
   end;
@@ -588,13 +606,14 @@ end;
 function TItemModel.RemoveFile(AFile: TFile; var Item: TItem; UserId: Integer): Boolean;
 var
   FileId: Int64;
-  FileTitle: string;
+  FileTitle, SnapText: string;
   Extracted: TArray<TValue>;
   ValueIds: TArray<Integer>;
   ReaderIds: TArray<string>;
   I: Integer;
   Analysis: TAnalysisSettingsModel;
   States: TViewerStateModel;
+  Trans: IDBTransaction;
 begin
   Result := False;
   if IsItemSignedCheck(FManager, Item.Id) then
@@ -605,23 +624,43 @@ begin
   Extracted := ReaderValuesOf(Item, FileId);
   SetLength(ValueIds, Length(Extracted));
   SetLength(ReaderIds, Length(Extracted));
-  for I := 0 to High(Extracted) do
-  begin
-    ValueIds[I] := Extracted[I].Id;
-    ReaderIds[I] := Extracted[I].ReaderId;
-    Item.Values.Remove(Extracted[I]);
-    FManager.Remove(Extracted[I]);
+  Trans := FManager.Connection.BeginTransaction;
+  try
+    Analysis := TAnalysisSettingsModel.Create(FManager);
+    try
+      for I := 0 to High(Extracted) do
+      begin
+        ValueIds[I] := Extracted[I].Id;
+        ReaderIds[I] := Extracted[I].ReaderId;
+        Analysis.LoadSnapshot(Extracted[I], SnapText);
+        RecordValueHistory(FManager, Extracted[I], 'Delete', SnapText, UserId);
+        Item.Values.Remove(Extracted[I]);
+        FManager.Remove(Extracted[I]);
+      end;
+    finally
+      Analysis.Free;
+    end;
+    Item.Files.Remove(AFile);
+    FManager.Remove(AFile);
+    if not TConflictHandler.SafeFlush(FManager) then
+    begin
+      Trans.Rollback;
+      Exit;
+    end;
+    RecordAudit(FManager, aetFile, FileId, aoDelete, UserId,
+      'Removed file "' + FileTitle + '" from item "' + Item.Title + '"');
+    for I := 0 to High(ValueIds) do
+      RecordAudit(FManager, aetValue, ValueIds[I], aoDelete, UserId,
+        'Removed value extracted from file "' + FileTitle + '" from item "' +
+        Item.Title + '"');
+    Trans.Commit;
+  except
+    try
+      Trans.Rollback;
+    except
+    end;
+    raise;
   end;
-  Item.Files.Remove(AFile);
-  FManager.Remove(AFile);
-  if not TConflictHandler.SafeFlush(FManager) then
-    Exit;
-  RecordAudit(FManager, aetFile, FileId, aoDelete, UserId,
-    'Removed file "' + FileTitle + '" from item "' + Item.Title + '"');
-  for I := 0 to High(ValueIds) do
-    RecordAudit(FManager, aetValue, ValueIds[I], aoDelete, UserId,
-      'Removed value extracted from file "' + FileTitle + '" from item "' +
-      Item.Title + '"');
   Analysis := TAnalysisSettingsModel.Create(FManager);
   try
     Analysis.DeleteForFile(FileId);
@@ -704,28 +743,75 @@ function TItemModel.UpdateItem(Item: TItem; UserId: Integer): Boolean;
 var
   ReadManager: TObjectManager;
   Persisted: TItem;
+  V, OldVal: TValue;
+  ReadSettings: TAnalysisSettingsModel;
+  OldSnap: string;
+  OldTypeId, NewTypeId: Integer;
+  Trans: IDBTransaction;
 begin
   // A split title change followed by Flush cannot compensate attachment moves.
-  ReadManager := TObjectManager.Create(FManager.Connection);
+  Trans := FManager.Connection.BeginTransaction;
   try
-    Persisted := ReadManager.Find<TItem>(Item.Id);
-    if Assigned(Persisted) and (Persisted.Title <> Item.Title) then
-    begin
-      Item.Title := Persisted.Title;
-      raise EInvalidOperation.Create('Use UpdateItemDurable to change an item title.');
+    ReadManager := TObjectManager.Create(FManager.Connection);
+    try
+      Persisted := ReadManager.Find<TItem>(Item.Id);
+      if Assigned(Persisted) and (Persisted.Title <> Item.Title) then
+      begin
+        Item.Title := Persisted.Title;
+        raise EInvalidOperation.Create('Use UpdateItemDurable to change an item title.');
+      end;
+      if IsItemSignedCheck(FManager, Item.Id) then
+      begin
+        Trans.Rollback;
+        Exit(False);
+      end;
+      if Item.ValuesLoaded then
+      begin
+        ReadSettings := TAnalysisSettingsModel.Create(ReadManager);
+        try
+          for V in Item.Values do
+            if V.Id > 0 then
+            begin
+              OldVal := ReadManager.Find<TValue>(V.Id);
+              if Assigned(OldVal) then
+              begin
+                if Assigned(OldVal.ValueType) then OldTypeId := OldVal.ValueType.Id else OldTypeId := 0;
+                if Assigned(V.ValueType) then NewTypeId := V.ValueType.Id else NewTypeId := 0;
+                if (OldVal.Value <> V.Value) or (OldVal.Tol <> V.Tol) or
+                  (OldVal.Description <> V.Description) or (OldVal.RecType <> V.RecType) or
+                  (OldTypeId <> NewTypeId) or (OldVal.SourceKind <> V.SourceKind) then
+                begin
+                  ReadSettings.LoadSnapshot(OldVal, OldSnap);
+                  RecordValueHistory(FManager, OldVal, 'Update', OldSnap, UserId);
+                end;
+              end;
+            end;
+        finally
+          ReadSettings.Free;
+        end;
+      end;
+    finally
+      TConflictHandler.FreeOperationManager(ReadManager);
     end;
-  finally
-    TConflictHandler.FreeOperationManager(ReadManager);
-  end;
-  if IsItemSignedCheck(FManager, Item.Id) then
-    Exit(False);
 
-  Item.ModifiedDate := UTCNow;
-  Item.ModifiedBy := UserId;
-  Result := TConflictHandler.SafeFlush(FManager);
-  if Result then
+    Item.ModifiedDate := UTCNow;
+    Item.ModifiedBy := UserId;
+    Result := TConflictHandler.SafeFlush(FManager);
+    if not Result then
+    begin
+      Trans.Rollback;
+      Exit;
+    end;
     RecordAudit(FManager, aetItem, Item.Id, aoUpdate, UserId,
       'Updated item "' + Item.Title + '"');
+    Trans.Commit;
+  except
+    try
+      Trans.Rollback;
+    except
+    end;
+    raise;
+  end;
 end;
 
 function TItemModel.UpdateItemDurable(Item: TItem; UserId: Integer;

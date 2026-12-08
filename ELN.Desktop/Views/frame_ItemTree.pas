@@ -71,6 +71,7 @@ type
     lblName: TRzLabel;
     lblDetails: TRzLabel;
     lblSeries: TRzLabel;
+    lblHypotheses: TRzLabel;
     pnlLinks: TRzPanel;
     pnlLinksHeader: TRzPanel;
     lblLinksCaption: TRzLabel;
@@ -138,6 +139,7 @@ type
     miFileSep4: TMenuItem;
     miFileCopyMCPLink: TMenuItem;
     pmBatch: TPopupMenu;
+    pmItemHypotheses: TPopupMenu;
     miBatchDelete: TMenuItem;
     miBatchExtract: TMenuItem;
     miBatchMoveTo: TMenuItem;
@@ -235,6 +237,8 @@ type
     procedure miItemDeleteClick(Sender: TObject);
     procedure miItemAttachHypothesisClick(Sender: TObject);
     procedure miItemNewHypothesisClick(Sender: TObject);
+    procedure lblHypothesesClick(Sender: TObject);
+    procedure miItemHypothesisLinkClick(Sender: TObject);
     procedure miItemRefreshClick(Sender: TObject);
     procedure miItemRegenPreviewsClick(Sender: TObject);
     procedure miProtocolEditClick(Sender: TObject);
@@ -302,6 +306,8 @@ type
     FDetailItemId: Integer;
     FDetailItemTitle: string;
     FSeriesExtra: Integer;
+    FHypExtra: Integer;
+    FHypLinks: TArray<THypItemLinkLine>;
     // pnlBottom's height with no links, captured from the live control on
     // first use so it already carries this monitor's DPI scaling.
     FDetailsBaseHeight: Integer;
@@ -354,6 +360,7 @@ type
     function ShowSkipsIfEmpty(const Plan: TBatchPlan): Boolean;
     procedure ResetDetailLinks;
     procedure UpdateSeriesLine(AItem: TItem);
+    procedure UpdateHypothesesLine(AItem: TItem);
     procedure CaptureSelection(out Keys: TArray<string>; out FocusKey: string);
     function LoadFileKeyValues(AFile: unit_Item.TFile; out Values: TFileKeyValues;
       out Reason: string): Boolean;
@@ -389,6 +396,7 @@ type
     function IsTargetInSourceSubtree(Source, Target: TItem): Boolean;
     procedure ResolveNewItemParent;
     procedure SaveNewItemValues(Source, NewItem: TItem);
+    procedure EditItem(AItem: TItem; AValueId: Integer);
     function GetSelectedParentItem(out Item: TItem; out ActionType: TActionType): Boolean;
     procedure DisplayItemInfo(const Item: TItem);
     procedure DisplayProtocolView(const Protocol: TProtocol);
@@ -466,6 +474,7 @@ type
     // False for an owner-only selection: tree file commands require a file node.
     function SelectFile(FileId: Int64): Boolean;
     procedure GoToFile(FileId: Int64);
+    procedure EditItemAtValue(AValueId: Integer);
     function UploadFiles(const Files: TFileInfoArray; ParentItem: TItem;
       out Queue: TArray<TPreviewQueueItem>): Boolean;
     procedure ShowFilePopup(FileId: Int64);
@@ -513,6 +522,7 @@ uses
   dlg_Sign,
   dlg_SignatureView,
   unit_SignatureModel,
+  unit_ItemValuesVM,
   unit_Favorite,
   unit_FavoritesModel,
   dlg_TagManager,
@@ -826,6 +836,7 @@ begin
         var NewItem := Model.Items.AddItem(Item.Type_, Item.Title, Item.Level, ParentID,
                                 Item.Description, Item.ActionType, nil, Model.User.Id,
                                 Item.Properties);
+        SaveNewItemValues(Item, NewItem);
         FVM.SelectItem(NewItem.Id, 0);
         FillTree(FLocation);
         RestoreLastSelection;
@@ -934,6 +945,7 @@ begin
       var NewItem := Model.Items.AddItem(Item.Type_, Item.Title, Item.Level, FNewItemParentID,
                               Item.Description, Item.ActionType, nil, Model.User.Id,
                               Item.Properties);
+      SaveNewItemValues(Item, NewItem);
 
       if Item.Type_ = TItemType.Wiki then
         unit_WikiSeeder.WriteReadmeContent(NewItem, Model.User.Id,
@@ -1451,6 +1463,7 @@ begin
   lblName.Caption := '';
   lblDetails.Caption := '';
   UpdateSeriesLine(nil);
+  UpdateHypothesesLine(nil);
 
   if Assigned(FLook) then
     FLook.ClearHover;
@@ -2294,7 +2307,7 @@ begin
     0: E.CellText := Data.AFile.Title;
     1: E.CellText := Data.AFile.Description;
     2: E.CellText := DateToStr(FromUTC(Data.AFile.CreatedDate));
-    3: E.CellText := '';
+    3: E.CellText := IntToStr(Data.AFile.Id);
   end;
 end;
 
@@ -2391,6 +2404,7 @@ begin
 
   lblDetails.Caption := Details;
   UpdateSeriesLine(Item);
+  UpdateHypothesesLine(Item);
 
   FDetailItemId := Item.Id;
   FDetailItemTitle := Item.Title;
@@ -2421,9 +2435,78 @@ begin
   FSeriesExtra := lblSeries.Height + lblSeries.Margins.Top + lblSeries.Margins.Bottom;
 end;
 
+procedure TframeItemTree.UpdateHypothesesLine(AItem: TItem);
+var
+  I: Integer;
+  Text: string;
+begin
+  FHypExtra := 0;
+  FHypLinks := nil;
+  lblHypotheses.Visible := False;
+  if not Assigned(AItem) or (AItem.Level = TItemLevel.Folder) then Exit;
+  FHypLinks := THypothesesVM.ItemHypothesisLinks(Model.Manager, Model.User,
+    Model.Access, AItem.Id);
+  if Length(FHypLinks) = 0 then Exit;
+  Text := '';
+  for I := 0 to High(FHypLinks) do
+  begin
+    if I > 0 then
+      Text := Text + sLineBreak;
+    Text := Text + FHypLinks[I].Text;
+  end;
+  lblHypotheses.Caption := Text;
+  lblHypotheses.Top := lblDetails.Top + lblDetails.Height + FSeriesExtra;
+  lblHypotheses.Visible := True;
+  FHypExtra := lblHypotheses.Height + lblHypotheses.Margins.Top + lblHypotheses.Margins.Bottom;
+end;
+
+procedure TframeItemTree.lblHypothesesClick(Sender: TObject);
+var
+  I: Integer;
+  MI: TMenuItem;
+  Distinct: Boolean;
+begin
+  if Length(FHypLinks) = 0 then Exit;
+  Distinct := False;
+  for I := 1 to High(FHypLinks) do
+    if FHypLinks[I].HypothesisId <> FHypLinks[0].HypothesisId then
+      Distinct := True;
+  if not Distinct then
+  begin
+    if Assigned(FOnOpenHypotheses) then
+      FOnOpenHypotheses(Self, FHypLinks[0].ProjectId, FHypLinks[0].HypothesisId);
+    Exit;
+  end;
+  pmItemHypotheses.Items.Clear;
+  for I := 0 to High(FHypLinks) do
+  begin
+    MI := TMenuItem.Create(pmItemHypotheses);
+    MI.Caption := StringReplace(FHypLinks[I].Text, '&', '&&', [rfReplaceAll]);
+    MI.Tag := I;
+    MI.OnClick := miItemHypothesisLinkClick;
+    pmItemHypotheses.Items.Add(MI);
+  end;
+  pmItemHypotheses.Popup(Mouse.CursorPos.X, Mouse.CursorPos.Y);
+end;
+
+procedure TframeItemTree.miItemHypothesisLinkClick(Sender: TObject);
+var
+  Line: THypItemLinkLine;
+  Idx: Integer;
+begin
+  Idx := (Sender as TMenuItem).Tag;
+  if (Idx < 0) or (Idx > High(FHypLinks)) then Exit;
+  Line := FHypLinks[Idx];
+  if Assigned(FOnOpenHypotheses) then
+    FOnOpenHypotheses(Self, Line.ProjectId, Line.HypothesisId);
+end;
+
 procedure TframeItemTree.ResetDetailLinks;
 begin
   FSeriesExtra := 0;
+  FHypExtra := 0;
+  FHypLinks := nil;
+  lblHypotheses.Visible := False;
   lblSeries.Visible := False;
   FDetailLinks := nil;
   FDetailItemId := 0;
@@ -2541,6 +2624,7 @@ begin
   lblName.Caption := Protocol.Title;
   lblDetails.Caption := '';
   UpdateSeriesLine(nil);
+  UpdateHypothesesLine(nil);
   FContentViewer.DisplayNote(Protocol.Title, Protocol.FormData);
 end;
 
@@ -2550,6 +2634,7 @@ begin
   lblName.Caption := Format('File: %s',[AFile.Title]);
   lblDetails.Caption := AFile.Description;
   UpdateSeriesLine(nil);
+  UpdateHypothesesLine(nil);
 end;
 
 procedure TframeItemTree.UpdateFileButtons;
@@ -3010,11 +3095,71 @@ begin
   RestoreLastSelection;
 end;
 
+procedure TframeItemTree.EditItem(AItem: TItem; AValueId: Integer);
+const
+  BlockReason: array[TItemEditBlock] of string = ('',
+    'This notebook is open read-only. Values cannot be edited.',
+    'You cannot edit items in this project.',
+    'This item is signed. Values of a signed item cannot be edited.');
+var
+  Block: TItemEditBlock;
+  NavFileId: Int64;
+  Saved: Boolean;
+  Value: unit_Item.TValue;
+begin
+  Block := FVM.EditBlock(AItem);
+  if Block <> iebNone then
+  begin
+    if AValueId > 0 then
+    begin
+      Value := Model.Manager.Find<unit_Item.TValue>(AValueId);
+      if Assigned(Value) then
+        MessageDlg(TItemValuesVM.ValueSummary(Value) + sLineBreak +
+          BlockReason[Block], mtInformation, [mbOK], 0);
+    end
+    else if Block = iebSigned then
+      ShowSignatureView(AItem.Id);
+    Exit;
+  end;
+
+  FItem := AItem;
+  if FItem.Level in [TItemLevel.Proc, TItemLevel.Action] then
+    Saved := ShowActionDialog(dmEdit, FItem, [FItem.Level], AValueId, NavFileId)
+  else if FItem.Level = TItemLevel.Item then
+    Saved := ShowItemDialog(dmEdit, FItem, AValueId, NavFileId)
+  else
+    Exit;
+
+  if Saved then
+  begin
+    if not FVM.UpdateItem(FItem, Model.Relocator) then Exit;
+    FillTree(FLocation);
+    RestoreLastSelection;
+  end
+  else
+  begin
+    DisplayItemInfo(FItem);
+    if NavFileId > 0 then
+      GoToFile(NavFileId);
+  end;
+end;
+
+procedure TframeItemTree.EditItemAtValue(AValueId: Integer);
+var
+  Value: unit_Item.TValue;
+begin
+  if not Assigned(FVM) then Exit;
+  if FVM.ReloadStaleValue(AValueId) then
+    RefreshKeepView;
+  Value := Model.Manager.Find<unit_Item.TValue>(AValueId);
+  if not Assigned(Value) or not Assigned(Value.Item) then Exit;
+  EditItem(Value.Item, AValueId);
+end;
+
 procedure TframeItemTree.TreeDblClick(Sender: TObject);
 var
   Node: PVirtualNode;
   Data: PNodeData;
-  NavFileId: Int64;
 begin
   if FVM.IsReadOnly then Exit;
   Node := CurrentNode;
@@ -3024,41 +3169,7 @@ begin
   if not Assigned(Data) then Exit;
 
   case Data.NodeType of
-    ntItem: begin
-              if not FVM.CanEdit then Exit;
-              FItem := Data.Item;
-              if FVM.IsItemSigned(FItem.Id) then
-              begin
-                ShowSignatureView(FItem.Id);
-                Exit;
-              end;
-              if FItem.Level in [TItemLevel.Proc, TItemLevel.Action] then
-              begin
-                if ShowActionDialog(dmEdit, FItem, [FItem.Level], NavFileId) then
-                begin
-                  if not FVM.UpdateItem(FItem, Model.Relocator) then Exit;
-                  FillTree(FLocation);
-                  RestoreLastSelection;
-                end
-                else
-                begin
-                  DisplayItemInfo(FItem);
-                  if NavFileId > 0 then
-                    GoToFile(NavFileId);
-                end;
-              end
-              else if FItem.Level = TItemLevel.Item then
-              begin
-                if ShowItemDialog(dmEdit, FItem) then
-                begin
-                  if not FVM.UpdateItem(FItem, Model.Relocator) then Exit;
-                  FillTree(FLocation);
-                  RestoreLastSelection;
-                end
-                else
-                  DisplayItemInfo(FItem);
-              end;
-            end;
+    ntItem: EditItem(Data.Item, 0);
     ntProtocol: begin
               if not FVM.CanEdit then Exit;
               var ProtocolParent := Model.Items.GetItemForEntry(Data.Protocol.Id);
@@ -3827,7 +3938,7 @@ begin
   VM := THypothesesVM.Create(Model.Manager, Model.User, Model.Access);
   try
     if not TdlgHypothesisPick.Execute(VM.AttachableInProject(ProjectId),
-      HypId, Role) then
+      ProjectId, VM.SelfReview, HypId, Role) then
       Exit;
     O := VM.AttachItem(HypId, ItemId, Role);
     if not O.Ok then
@@ -3876,6 +3987,12 @@ begin
         FOnHypothesisDecisionsChanged(Self);   
       if Assigned(FOnOpenHypotheses) then
         FOnOpenHypotheses(Self, ProjectId, VM.SelectedId);
+      if VM.SelfReview then
+        MessageDlg('The item is attached as a Reference. After Start, use Make run on the Runs tab.',
+          mtInformation, [mbOK], 0)
+      else
+        MessageDlg('The item is attached as a Reference. After approval, use Make run on the Runs tab.',
+          mtInformation, [mbOK], 0);
     end;
   finally
     VM.Free;
@@ -4885,6 +5002,7 @@ begin
         lblName.Caption := Data.Protocol.Title;
         lblDetails.Caption := '';
         UpdateSeriesLine(nil);
+        UpdateHypothesesLine(nil);
         FItem := nil;
         if Assigned(ParentData) and (ParentData.NodeType = ntItem) then
           FItem := ParentData.Item;
@@ -5187,7 +5305,7 @@ begin
   begin
     vstLinks.Clear;
     pnlLinks.Visible := False;
-    pnlBottom.Height := FDetailsBaseHeight + FSeriesExtra;
+    pnlBottom.Height := FDetailsBaseHeight + FSeriesExtra + FHypExtra;
     Exit;
   end;
 

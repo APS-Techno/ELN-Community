@@ -5,4 +5,6 @@ Original Code: SynHighlighterIni.pas, initially authored by Igor P. Zenkov, base
 
 2026-10-07: Restored the original MPL-1.1/GPL-2.0-or-later alternative grant and attribution. Added the full MPL-1.1 grant, contributor list and this change record. Selected MPL-1.1 for this separately licensed file. No scanner, rendering or editor behavior changed.
 
+2026-12-03: Updated TSynMarkdownSyn.GetTokenKind return type from Integer to TSynNativeInt (SynFunc) for SynEdit 2026.10 compatibility.
+
 The APS root Apache-2.0 license does not supersede this file's MPL-1.1/GPL-2.0-or-later alternative grant. This separate derived file is distributed under the MPL-1.1 option.

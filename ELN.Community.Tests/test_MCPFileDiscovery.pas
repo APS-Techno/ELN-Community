@@ -539,7 +539,7 @@ function TMCPFileDiscoveryTests.ValueParams(Snapshot: TJSONValue;
 begin
   Result := TJSONObject.Create;
   Result.AddPair('item_id', TJSONNumber.Create(FItem.Id));
-  Result.AddPair('value', TJSONNumber.Create(0.499));
+  Result.AddPair('value', TJSONNumber.Create(0.4099));
   Result.AddPair('value_type_id', TJSONNumber.Create(FCofType.Id));
   Result.AddPair('tolerance', TJSONNumber.Create(0.03));
   Result.AddPair('description', 'Mean friction coefficient');
@@ -1085,14 +1085,24 @@ var
   Params, Response: TJSONObject;
   Row: TJSONValue;
   Id: Integer;
+  LegacyCtx: TToolContext;
+  LegacyReg: TToolRegistry;
 begin
   PrepareZrw;
   RegisterValueCheckTools(FRegistry);
-  Params := ValueParams(nil, '');
+  LegacyCtx := FContext;
+  LegacyCtx.PluginHost := nil;
+  LegacyReg := TToolRegistry.Create(LegacyCtx);
   try
-    Response := FRegistry.Execute('add_value', Params);
+    RegisterWriteTools(LegacyReg);
+    Params := ValueParams(nil, '');
+    try
+      Response := LegacyReg.Execute('add_value', Params);
+    finally
+      Params.Free;
+    end;
   finally
-    Params.Free;
+    LegacyReg.Free;
   end;
   try
     Assert.IsNull(Response.FindValue('error'));

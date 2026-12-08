@@ -74,31 +74,14 @@ object frameContentViewer: TframeContentViewer
         end
       end
     end
-    object HypothesesCard: TCard
-      Left = 0
-      Top = 0
-      Width = 599
-      Height = 609
-      Caption = 'HypothesesCard'
-      CardIndex = 1
-      TabOrder = 1
-      inline frmHypotheses: TframeHypotheses
-        Left = 0
-        Top = 0
-        Width = 599
-        Height = 609
-        Align = alClient
-        TabOrder = 0
-      end
-    end
     object NoteCard: TCard
       Left = 0
       Top = 0
       Width = 599
       Height = 609
       Caption = 'Note'
-      CardIndex = 2
-      TabOrder = 2
+      CardIndex = 1
+      TabOrder = 1
       object NoteContent: TRichEdit
         AlignWithMargins = True
         Left = 3
@@ -108,23 +91,6 @@ object frameContentViewer: TframeContentViewer
         Align = alClient
         ReadOnly = True
         ScrollBars = ssVertical
-        TabOrder = 0
-      end
-    end
-    object SeriesCard: TCard
-      Left = 0
-      Top = 0
-      Width = 599
-      Height = 609
-      Caption = 'SeriesCard'
-      CardIndex = 3
-      TabOrder = 3
-      inline frmSeries: TframeSeries
-        Left = 0
-        Top = 0
-        Width = 599
-        Height = 609
-        Align = alClient
         TabOrder = 0
       end
     end

@@ -56,7 +56,7 @@ object frameProcessLogViewer: TframeProcessLogViewer
       end>
     Highlighter = Syn
     ReadOnly = True
-    SelectedColor.Alpha = 0.400000005960464500
+    SelectedColor.Opacity = 102
   end
   object pnlHeader: TRzPanel
     AlignWithMargins = True

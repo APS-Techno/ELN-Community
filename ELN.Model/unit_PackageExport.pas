@@ -43,7 +43,9 @@ type
 implementation
 
 uses
-  unit_ProtocolTemplateModel;
+  unit_ProtocolTemplateModel,
+  unit_ValueSource,
+  unit_AnalysisSettingsModel;
 
 
 constructor TELNPackageExporter.Create(Manager: TObjectManager);
@@ -99,8 +101,11 @@ end;
 function TELNPackageExporter.FileToJson(AFile: TFile): TJSONObject;
 begin
   Result := TJSONObject.Create;
+  Result.AddPair('originalId', TJSONNumber.Create(AFile.Id));
   Result.AddPair('title', AFile.Title);
   Result.AddPair('hash', AFile.Hash);
+  if AFile.SourceFileId.HasValue then
+    Result.AddPair('sourceFileId', TJSONNumber.Create(AFile.SourceFileId.Value));
   if Assigned(AFile.FileType) then
     Result.AddPair('fileTypeExt', AFile.FileType.Ext)
   else
@@ -181,6 +186,7 @@ begin
   for Val in Item.Values do
   begin
     JVal := TJSONObject.Create;
+    JVal.AddPair('originalId', TJSONNumber.Create(Val.Id));
     if Assigned(Val.ValueType) then
       JVal.AddPair('valueTypeId', TJSONNumber.Create(Val.ValueType.Id))
     else
@@ -189,6 +195,25 @@ begin
     JVal.AddPair('value', TJSONNumber.Create(Val.Value));
     JVal.AddPair('uncertainty', TJSONNumber.Create(Val.Tol));
     JVal.AddPair('label', Val.Description);
+    JVal.AddPair('sourceKind', SourceKindName(Val.EffectiveSourceKind));
+    if Val.SourceFileId.HasValue then
+      JVal.AddPair('sourceFileId', TJSONNumber.Create(Val.SourceFileId.Value));
+    if Val.ReaderId <> '' then
+      JVal.AddPair('readerId', Val.ReaderId);
+    if Val.ReaderVersion <> '' then
+      JVal.AddPair('readerVersion', Val.ReaderVersion);
+    if Val.KeyName <> '' then
+      JVal.AddPair('keyName', Val.KeyName);
+    if Val.ReaderUnits.HasValue then
+      JVal.AddPair('readerUnits', Val.ReaderUnits.Value);
+    if Val.ConversionFactor.HasValue then
+      JVal.AddPair('conversionFactor', TJSONNumber.Create(Val.ConversionFactor.Value));
+    if Val.SourceNote <> '' then
+      JVal.AddPair('sourceNote', Val.SourceNote);
+    if Val.FormulaId.HasValue then
+      JVal.AddPair('formulaId', Val.FormulaId.Value);
+    if Val.FormulaVersion.HasValue then
+      JVal.AddPair('formulaVersion', TJSONNumber.Create(Val.FormulaVersion.Value));
     JValues.AddElement(JVal);
   end;
   Result.AddPair('values', JValues);
@@ -237,7 +262,7 @@ begin
 
   Root := TJSONObject.Create;
   try
-    Root.AddPair('version', TJSONNumber.Create(1));
+    Root.AddPair('version', TJSONNumber.Create(2));
     Root.AddPair('exportDate', DateTimeToStr(Now));
     Root.AddPair('exportedBy', ExportedBy);
 

@@ -83,6 +83,8 @@ begin
       end;
 
       Obj.AddPair('hash', F.Hash);
+      if F.SourceFileId.HasValue then
+        Obj.AddPair('source_file_id', TJSONNumber.Create(F.SourceFileId.Value));
       Obj.AddPair('created_date', DateToISO(F.CreatedDate));
       Obj.AddPair('modified_date', NullableDateToJSON(F.ModifiedDate));
       Obj.AddPair('is_deleted', TJSONBool.Create(InBin));

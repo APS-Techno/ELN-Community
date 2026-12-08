@@ -63,11 +63,16 @@ uses
   test_SeriesTable in 'test_SeriesTable.pas',
   test_SeriesExport in 'test_SeriesExport.pas',
   test_SeriesVM in 'test_SeriesVM.pas',
+  test_SeriesTaguchi in 'test_SeriesTaguchi.pas',
+  unit_HypothesisLabels in '..\ELN.Desktop\ViewModels\unit_HypothesisLabels.pas',
+  unit_HypothesesVM in '..\ELN.Desktop\ViewModels\unit_HypothesesVM.pas',
+  test_HypothesisClarity in 'test_HypothesisClarity.pas',
   test_SeriesLinkVM in 'test_SeriesLinkVM.pas',
   test_SeriesDialogs in 'test_SeriesDialogs.pas',
   test_SharedViewerRegressions in '..\ViewerPlugins\Viewer.ColumnarData\test\test_SharedViewerRegressions.pas',
   test_ProtocolExtractionRegressions in '..\ViewerPlugins\Core.Protocol\test_ProtocolExtractionRegressions.pas',
-  test_MarkdownContextRegressions in '..\ViewerPlugins\Viewer.Markdown\test\test_MarkdownContextRegressions.pas';
+  test_MarkdownContextRegressions in '..\ViewerPlugins\Viewer.Markdown\test\test_MarkdownContextRegressions.pas',
+  test_GoToValue in 'test_GoToValue.pas';
 
 var
   Runner: ITestRunner;

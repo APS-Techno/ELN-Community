@@ -9,12 +9,12 @@ implementation
 uses
   Winapi.Windows,
   System.SysUtils, System.Classes, System.JSON, System.IOUtils, System.Hash,
-  System.Generics.Collections, System.Variants, System.Math,
+  System.Zip, System.Generics.Collections, System.Variants, System.Math,
   Vcl.Forms,
   Aurelius.Engine.ObjectManager, Aurelius.Criteria.Linq, Aurelius.Drivers.Interfaces,
   upfVisualClasses, upfIntf,
   unit_AuthorizationTestSupport,
-  unit_MCPTools, unit_PluginHost, unit_ELNPluginCore, unit_ELNPluginTypes,
+  unit_MCPTools, unit_MCPTransport, unit_PluginHost, unit_ELNPluginCore, unit_ELNPluginTypes,
   unit_ToolsWrite, unit_ToolsValues, unit_ToolsNavigation, unit_ToolsFiles,
   unit_ToolsWiki,
   unit_ToolsValueChecks, unit_ToolsValueEdit, unit_ToolsMetadata,
@@ -3168,9 +3168,9 @@ begin
 end;
 
 const
-  GET_VALUES_FIELDS: array[0..7] of string = ('id', 'type_symbol', 'type_title',
+  GET_VALUES_FIELDS: array[0..8] of string = ('id', 'url', 'type_symbol', 'type_title',
     'units', 'value', 'tolerance', 'description', 'source');
-  QUERY_VALUES_FIELDS: array[0..12] of string = ('value_id', 'item_id', 'item_title',
+  QUERY_VALUES_FIELDS: array[0..13] of string = ('value_id', 'url', 'item_id', 'item_title',
     'project_id', 'project_title', 'type_symbol', 'type_title', 'units', 'value',
     'tolerance', 'rec_type', 'created_date', 'source');
 
@@ -4113,6 +4113,107 @@ begin
     '[refusal]');
 end;
 
+function TaguchiFactorsJSON(const Ids: array of Integer; const Levels: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Ids) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + Format('{"value_type_id":%d,"levels":%s}', [Ids[I], Levels[I]]);
+  end;
+  Result := '[' + Result + ']';
+end;
+
+procedure TestCreateSeriesTaguchiL9GeneratesNinePlannedSlots;
+const
+  L9: array[0..8, 0..3] of Integer = (
+    (1, 1, 1, 1), (1, 2, 2, 2), (1, 3, 3, 3),
+    (2, 1, 2, 3), (2, 2, 3, 1), (2, 3, 1, 2),
+    (3, 1, 3, 2), (3, 2, 1, 3), (3, 3, 2, 1));
+  LEVELS: array[0..3, 0..2] of Double = (
+    (100, 200, 300), (1, 2, 3), (10, 20, 30), (50, 100, 150));
+var
+  Project: TProject;
+  Ids: array[0..3] of Integer;
+  SeriesId, I, K: Integer;
+  Response: TJSONObject;
+  Rows: TJSONArray;
+  Model: TSeriesModel;
+  Slots: TArray<TSeriesSlotInfo>;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Ids[0] := NewValueType('Taguchi power', 'W', False, 0, 0);
+  Ids[1] := NewValueType('Taguchi pressure', 'mTorr', False, 0, 0);
+  Ids[2] := NewValueType('Taguchi flow', 'sccm', False, 0, 0);
+  Ids[3] := NewValueType('Taguchi bias', 'V', False, 0, 0);
+  Response := Call('create_series', Format(
+    '{"project_id":%d,"title":"Screening","design":"taguchi","factors":%s}',
+    [Project.Id, TaguchiFactorsJSON(Ids, ['[100,200,300]', '[1,2,3]', '[10,20,30]',
+    '[50,100,150]'])]));
+  try
+    Check(Response.GetValue<string>('status') = 'Draft', 'MCP creates a Draft series');
+    Check(Response.GetValue<Integer>('point_count') = 9, 'L9 has 9 points');
+    Check(Response.GetValue<string>('taguchi_array') = 'L9', 'The array is named');
+    SeriesId := Response.GetValue<Integer>('series_id');
+  finally
+    Response.Free;
+  end;
+  Rows := SeriesRows(SeriesId);
+  try
+    Check(Rows.Count = 9, Format('Nine rows, got %d', [Rows.Count]));
+    for I := 0 to Rows.Count - 1 do
+      Check((Rows.Items[I] as TJSONObject).GetValue<string>('state') = 'Planned',
+        'Every row is Planned');
+  finally
+    Rows.Free;
+  end;
+  Model := TSeriesModel.Create(Notebook.Manager, Notebook.AccessPolicy);
+  try
+    Slots := Model.GetPlan(Notebook.Principal, SeriesId).Slots;
+  finally
+    Model.Free;
+  end;
+  Check(Length(Slots) = 9, 'Nine slots');
+  for I := 0 to High(Slots) do
+    for K := 0 to 3 do
+      Check(Slots[I].Levels[K] = LEVELS[K, L9[I, K] - 1],
+        Format('Slot %d factor %d follows L9', [I + 1, K + 1]));
+end;
+
+procedure TestCreateSeriesRefusesBothPointsAndFactorLevels;
+var
+  Project: TProject;
+  PowerId: Integer;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  PowerId := NewValueType('Both power', 'W', False, 0, 0);
+  ExpectRefused('create_series', Format(
+    '{"project_id":%d,"title":"Both","factors":[{"value_type_id":%d,"levels":[100,200]}],' +
+    '"points":[[300]]}', [Project.Id, PowerId]),
+    'Pass either points or factor levels with a design, not both. [refusal]');
+end;
+
+procedure TestCreateSeriesTaguchiRefusesInvalidLevelCounts;
+var
+  Project: TProject;
+  Ids: array[0..2] of Integer;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Ids[0] := NewValueType('Mixed power', 'W', False, 0, 0);
+  Ids[1] := NewValueType('Mixed pressure', 'mTorr', False, 0, 0);
+  Ids[2] := NewValueType('Mixed flow', 'sccm', False, 0, 0);
+  ExpectRefused('create_series', Format(
+    '{"project_id":%d,"title":"Mixed","design":"taguchi","factors":%s}',
+    [Project.Id, TaguchiFactorsJSON(Ids, ['[1,2]', '[1,2,3]', '[1,2,3,4]'])]),
+    'three-level factors (L18). [refusal]');
+end;
+
 procedure TestUpdateSeriesPlanRefusedChangesNothing;
 var
   Project: TProject;
@@ -4585,6 +4686,656 @@ begin
   end;
 end;
 
+procedure TestCiteEvidenceRefusesNotCitable;
+var
+  Project: TProject;
+  RunItem, Outside: TItem;
+  HypId: Integer;
+  Before: TRowSnapshot;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  RunItem := NewItem(Project, 0, 'Attached run');
+  Outside := NewItem(Project, 0, 'Outside item');
+  HypId := AddLockedHypothesis(Project, hsApproved);
+  AddRun(HypId, RunItem.Id);
+  Before := TRowSnapshot.Take;
+  ExpectRefused('cite_evidence', Format('{"hypothesis_id":%d,"item_id":%d}',
+    [HypId, Outside.Id]), '[not_citable]');
+  Check(TRowSnapshot.Take.SameAs(Before), 'The refusal writes nothing');
+end;
+
+procedure TestCiteEvidenceRefusesPlannedValue;
+var
+  Project: TProject;
+  RunItem: TItem;
+  HypId, TypeId, ValueId: Integer;
+  Before: TRowSnapshot;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  RunItem := NewItem(Project, 0, 'Attached run');
+  TypeId := NewValueType('Synthetic thickness', 'm', False, 0, 0);
+  ValueId := NewPlannedValue(RunItem, TypeId, 1e-6);
+  HypId := AddLockedHypothesis(Project, hsApproved);
+  AddRun(HypId, RunItem.Id);
+  Before := TRowSnapshot.Take;
+  ExpectRefused('cite_evidence', Format('{"hypothesis_id":%d,"item_id":%d,"value_id":%d}',
+    [HypId, RunItem.Id, ValueId]), '[planned_value]');
+  Check(TRowSnapshot.Take.SameAs(Before), 'The refusal writes nothing');
+end;
+
+procedure TestAttachRunOtherProjectName;
+var
+  Project, Foreign: TProject;
+  ForeignItem: TItem;
+  HypId: Integer;
+  Before: TRowSnapshot;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Foreign := AddProject(Notebook.Principal);
+  ForeignItem := NewItem(Foreign, 0, 'Other project item');
+  HypId := AddLockedHypothesis(Project, hsApproved);
+  Before := TRowSnapshot.Take;
+  ExpectRefused('attach_run', Format('{"hypothesis_id":%d,"item_id":%d,"role":"Run"}',
+    [HypId, ForeignItem.Id]), '[run_other_project]');
+  Check(TRowSnapshot.Take.SameAs(Before), 'The refusal writes nothing');
+end;
+
+function ValueUrlOf(ValueId: Integer): string;
+begin
+  Result := 'eln://value/' + IntToStr(ValueId);
+end;
+
+procedure TestValueObjectsCarryUrl;
+var
+  Project: TProject;
+  Item: TItem;
+  TypeId, ValueId: Integer;
+  Response, Row: TJSONObject;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Item := NewItem(Project, 0, 'Url run');
+  TypeId := NewValueType('Synthetic url length', 'm', False, 0, 0);
+
+  Response := Call('add_value', Format('{"item_id":%d,"value_type_id":%d,"value":2,' +
+    '"rec_type":"EXP_CONDITION","source_note":"lab book"}', [Item.Id, TypeId]));
+  try
+    ValueId := Response.GetValue<Integer>('id');
+    Check(Response.GetValue<string>('url') = ValueUrlOf(ValueId), 'add_value gives the value url');
+  finally
+    Response.Free;
+  end;
+
+  Response := Call('get_values', Format('{"item_id":%d}', [Item.Id]));
+  try
+    Row := FindRow(Response.GetValue<TJSONArray>('conditions'), 'id', ValueId);
+    Check(Assigned(Row) and (Row.GetValue<string>('url') = ValueUrlOf(ValueId)),
+      'get_values gives the value url');
+  finally
+    Response.Free;
+  end;
+
+  Response := Call('query_values', Format('{"project_id":%d}', [Project.Id]));
+  try
+    Row := FindRow(Response.GetValue<TJSONArray>('values'), 'value_id', ValueId);
+    Check(Assigned(Row) and (Row.GetValue<string>('url') = ValueUrlOf(ValueId)),
+      'query_values gives the value url');
+  finally
+    Response.Free;
+  end;
+
+  Response := Call('get_item', Format('{"item_id":%d}', [Item.Id]));
+  try
+    Row := FindRow(Response.GetValue<TJSONArray>('values'), 'id', ValueId);
+    Check(Assigned(Row) and (Row.GetValue<string>('url') = ValueUrlOf(ValueId)),
+      'get_item gives the value url');
+  finally
+    Response.Free;
+  end;
+
+  Response := Call('update_value', Format('{"value_id":%d,"value":3}', [ValueId]));
+  try
+    Check(Response.GetValue<string>('url') = ValueUrlOf(ValueId), 'update_value gives the value url');
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TestEvidenceWithoutValueHasNoValueUrl;
+var
+  Project: TProject;
+  Item: TItem;
+  HypId, TypeId, ValueId: Integer;
+  Response, Row, ItemRow, ValueRow: TJSONObject;
+  Element: TJSONValue;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Item := NewItem(Project, 0, 'Evidence run');
+  TypeId := NewValueType('Synthetic evidence length', 'm', False, 0, 0);
+  ValueId := CallId('add_value', Format('{"item_id":%d,"value_type_id":%d,"value":2,' +
+    '"rec_type":"TEST_RESULT","source_note":"lab book"}', [Item.Id, TypeId]));
+  HypId := AddLockedHypothesis(Project, hsApproved);
+  AddRun(HypId, Item.Id);
+  AddItemEvidence(HypId, Item.Id);
+  AddValueEvidence(HypId, Item.Id, ValueId);
+
+  Response := Call('get_hypothesis', Format('{"hypothesis_id":%d}', [HypId]));
+  try
+    ItemRow := nil;
+    ValueRow := nil;
+    for Element in Response.GetValue<TJSONArray>('evidence') do
+    begin
+      Row := Element as TJSONObject;
+      if Row.GetValue('value_id') is TJSONNull then
+        ItemRow := Row
+      else
+        ValueRow := Row;
+    end;
+    Check(Assigned(ItemRow) and Assigned(ValueRow), 'Both citations are listed');
+    Check(ItemRow.FindValue('url') = nil, 'An item citation has no value url');
+    Check(ValueRow.GetValue<string>('url') = ValueUrlOf(ValueId),
+      'A value citation gives the value url');
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TestReaderWriteVerificationEnforcesExtraction;
+var
+  PluginDir: string;
+  Host: TPluginHost;
+  Plugin: TDriftFixturePlugin;
+  Item: TItem;
+  FileId: Int64;
+  TypeId, DensityId, ValId: Integer;
+  Mapping: TReaderValueMapping;
+  Before: TRowSnapshot;
+  Response: TJSONObject;
+begin
+  PluginDir := TPath.Combine(TPath.GetTempPath,
+    'ELN-S1Plugins-' + TGUID.NewGuid.ToString);
+  TDirectory.CreateDirectory(PluginDir);
+  Host := nil;
+  Plugin := nil;
+  try
+    Host := TPluginHost.Create(PluginDir);
+    Plugin := TDriftFixturePlugin.CreateNew(nil);
+    Plugin.OutputScale := 1;
+    Plugin.OutputVersion := '1';
+    (ApplicationServices as IupfCommandServices).RegisterPlugin(Plugin);
+    Context.PluginHost := Host;
+    Prepare;
+
+    Item := NewItem(AddProject(Notebook.Principal), 0, 'S1 verification item');
+    FileId := StoreFile(Item, NewFileType('.vdrift'), 'layers', '{"a":2.5,"b":7}');
+    TypeId := NewValueType('S1 thickness', 'm', False, 0, 0);
+    DensityId := NewValueType('S1 density', 'g/cm^3', False, 0, 0);
+    Mapping := TReaderValueMapping.Create;
+    Mapping.ReaderId := DRIFT_READER_ID;
+    Mapping.KeyPattern := 'Thickness A';
+    Mapping.ReaderUnits := 'nm';
+    Mapping.ValueType := Notebook.Manager.Find<TValueType>(TypeId);
+    Mapping.Factor := 1e-9;
+    Mapping.LabelText := 'A';
+    Notebook.Manager.Save(Mapping);
+    Notebook.Manager.Flush;
+
+    ValId := CallId('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":2.5e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"Thickness A",' +
+      '"reader_units":"nm","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId, DRIFT_READER_ID]));
+    Check(ValId > 0, 'Matching Reader extraction is accepted');
+
+    Before := TRowSnapshot.Take;
+    ExpectRefused('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":9.9e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"Thickness A",' +
+      '"reader_units":"nm","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId, DRIFT_READER_ID]), 'reader_verification_failed');
+    ExpectRefused('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":2.5e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"wrong.reader","reader_version":"1","key_name":"Thickness A",' +
+      '"reader_units":"nm","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId]), 'reader_verification_failed');
+    ExpectRefused('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":2.5e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"99","key_name":"Thickness A",' +
+      '"reader_units":"nm","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId, DRIFT_READER_ID]), 'reader_verification_failed');
+    ExpectRefused('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":2.5e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"NoSuchKey",' +
+      '"reader_units":"nm","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId, DRIFT_READER_ID]), 'reader_verification_failed');
+    ExpectRefused('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":2.5e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"Thickness A",' +
+      '"reader_units":"um","conversion_factor":1e-9}',
+      [Item.Id, TypeId, FileId, DRIFT_READER_ID]), 'reader_verification_failed');
+    ExpectRefused('add_values', Format(
+      '{"values":[' +
+      '{"item_id":%d,"value_type_id":%d,"value":7,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"Density",' +
+      '"reader_units":"g/cm^3","conversion_factor":1},' +
+      '{"item_id":%d,"value_type_id":%d,"value":8.8e-9,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"%s","reader_version":"1","key_name":"Thickness A",' +
+      '"reader_units":"nm","conversion_factor":1e-9}]}',
+      [Item.Id, DensityId, FileId, DRIFT_READER_ID,
+       Item.Id, TypeId, FileId, DRIFT_READER_ID]), 'reader_verification_failed');
+    Check(TRowSnapshot.Take.SameAs(Before), 'Refused Reader writes leave no rows');
+
+    ExpectRefused('update_value', Format('{"value_id":%d,"value":9.9e-9}', [ValId]),
+      'reader_verification_failed');
+    Plugin.OutputScale := 2;
+    Response := Call('update_value', Format('{"value_id":%d,"value":5.0e-9}', [ValId]));
+    try
+      Check(Abs(Response.GetValue<Double>('value') - 5.0e-9) < 1e-20,
+        'update_value accepts matching re-extracted Reader value');
+    finally
+      Response.Free;
+    end;
+  finally
+    FreeAndNil(Registry);
+    Context.PluginHost := nil;
+    Host.Free;
+    Plugin.Free;
+    if TDirectory.Exists(PluginDir) then
+      TDirectory.Delete(PluginDir, True);
+  end;
+end;
+
+procedure TestClientAndSessionAttributionStamped;
+var
+  Project: TProject;
+  Item: TItem;
+  TypeId, ValId: Integer;
+  InitReq, CallReq, RespText: string;
+  Parsed, ResultObj, TextObj, Row: TJSONObject;
+  Arr: TJSONArray;
+begin
+  Prepare;
+  try
+    Project := AddProject(Notebook.Principal);
+    Item := NewItem(Project, 0, 'S2 client attribution');
+    TypeId := NewValueType('S2 length', 'm', False, 0, 0);
+
+    InitReq := '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{' +
+      '"protocolVersion":"2024-11-05",' +
+      '"clientInfo":{"name":"test-cli","version":"2.0"},' +
+      '"_meta":{"agent_model":"gemini-test","agent_version":"1","run_id":"sess-42"}}}';
+    Check(HandleRequestLine(Registry, InitReq, Default(TToolServerHooks), RespText),
+      'initialize returns a JSON-RPC response');
+
+    CallReq := Format('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{' +
+      '"name":"add_value","arguments":{"item_id":%d,"value_type_id":%d,' +
+      '"value":1.5,"source_note":"S2 test"}}}', [Item.Id, TypeId]);
+    Check(HandleRequestLine(Registry, CallReq, Default(TToolServerHooks), RespText),
+      'add_value returns a JSON-RPC response');
+    Parsed := TJSONObject.ParseJSONValue(RespText) as TJSONObject;
+    try
+      ResultObj := Parsed.GetValue<TJSONObject>('result');
+      Arr := ResultObj.GetValue<TJSONArray>('content');
+      TextObj := TJSONObject.ParseJSONValue(
+        (Arr.Items[0] as TJSONObject).GetValue<string>('text')) as TJSONObject;
+      try
+        ValId := TextObj.GetValue<Integer>('id');
+        Check(Pos('test-cli/2.0', TextObj.GetValue<string>('created_client')) > 0,
+          'StoredValueJSON includes clientInfo');
+        Check(Pos('gemini-test', TextObj.GetValue<string>('created_client')) > 0,
+          'StoredValueJSON includes agent_model');
+        Check(TextObj.GetValue<string>('created_session_id') = 'sess-42',
+          'StoredValueJSON includes created_session_id');
+      finally
+        TextObj.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+
+    ResultObj := Call('get_values', Format('{"item_id":%d}', [Item.Id]));
+    try
+      Row := FindRow(ResultObj.GetValue<TJSONArray>('results'), 'id', ValId);
+      Check(Assigned(Row) and
+        (Pos('test-cli/2.0', Row.GetValue<string>('created_client')) > 0) and
+        (Row.GetValue<string>('created_session_id') = 'sess-42'),
+        'get_values exposes created_client and created_session_id');
+    finally
+      ResultObj.Free;
+    end;
+
+    ResultObj := Call('get_audit_log', Format('{"entity_type":"Value","entity_id":%d}', [ValId]));
+    try
+      Arr := ResultObj.GetValue<TJSONArray>('audit_log');
+      Check(Arr.Count = 1, 'One audit row recorded');
+      Row := Arr.Items[0] as TJSONObject;
+      Check((Pos('test-cli/2.0', Row.GetValue<string>('client_info')) > 0) and
+        (Row.GetValue<string>('session_id') = 'sess-42'),
+        'get_audit_log exposes client_info and session_id');
+    finally
+      ResultObj.Free;
+    end;
+  finally
+    Context.ClientInfo := '';
+    Context.SessionId := '';
+  end;
+end;
+
+procedure TestValueHistoryTracksUpdatesAndDeletes;
+var
+  Project, OtherProject: TProject;
+  Item, OtherItem: TItem;
+  TypeId, ValId, OtherValId: Integer;
+  Response, Row: TJSONObject;
+  Arr: TJSONArray;
+begin
+  Prepare;
+  try
+    Project := AddProject(Notebook.Principal);
+    OtherProject := AddProject(Notebook.Principal);
+    Item := NewItem(Project, 0, 'S3 history item');
+    OtherItem := NewItem(OtherProject, 0, 'S3 other item');
+    TypeId := NewValueType('S3 length', 'm', False, 0, 0);
+
+    ValId := CallId('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":10,"source_note":"v1"}',
+      [Item.Id, TypeId]));
+    OtherValId := CallId('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":99,"source_note":"other"}',
+      [OtherItem.Id, TypeId]));
+
+    Call('update_value', Format('{"value_id":%d,"value":20}', [ValId])).Free;
+    Call('update_value', Format('{"value_id":%d,"value":30}', [ValId])).Free;
+    Call('remove_value', Format('{"value_id":%d}', [ValId])).Free;
+
+    Response := Call('get_value_history', Format('{"value_id":%d}', [ValId]));
+    try
+      Check(Response.GetValue<Integer>('count') = 3, 'Three history revisions survive delete');
+      Arr := Response.GetValue<TJSONArray>('history');
+      Row := Arr.Items[0] as TJSONObject;
+      Check((Row.GetValue<Integer>('revision_no') = 1) and
+        (Row.GetValue<string>('operation') = 'Update') and
+        (Abs(Row.GetValue<Double>('old_value') - 10) < 1e-12),
+        'Revision 1 preserves old value 10');
+      Row := Arr.Items[2] as TJSONObject;
+      Check((Row.GetValue<Integer>('revision_no') = 3) and
+        (Row.GetValue<string>('operation') = 'Delete') and
+        (Abs(Row.GetValue<Double>('old_value') - 30) < 1e-12),
+        'Revision 3 preserves Delete old value 30');
+    finally
+      Response.Free;
+    end;
+
+    Context.ScopedProjects := [Project.Id];
+    Prepare;
+    ExpectRefused('get_value_history', Format('{"value_id":%d}', [OtherValId]), 'project');
+    ExpectRefused('get_value_history', Format('{"item_id":%d}', [OtherItem.Id]), 'project');
+  finally
+    Context.ScopedProjects := nil;
+  end;
+end;
+
+procedure TestExportProvenanceProducesROCrateAndZip;
+var
+  UploadDir, OutsideDir, ZipPath, MetadataJson: string;
+  Project: TProject;
+  Item: TItem;
+  FileTypeId, ScanId, FitId, ValId: Integer;
+  ScanPath, FitPath: string;
+  Response, Crate, Node: TJSONObject;
+  Graph: TJSONArray;
+  FoundDataset, FoundDerivedEdge, FoundActivity, FoundAgent: Boolean;
+  El: TJSONValue;
+  Zip: TZipFile;
+  ZipBytes: TBytes;
+begin
+  UploadDir := NewDownloadRoot;
+  OutsideDir := NewDownloadRoot;
+  try
+    Context.UploadRoot := UploadDir;
+    Prepare;
+    Project := AddProject(Notebook.Principal);
+    Item := NewItem(Project, 0, 'S4 provenance specimen');
+    FileTypeId := NewFileType('.dat');
+    ScanPath := TPath.Combine(UploadDir, 'scan.dat');
+    FitPath := TPath.Combine(UploadDir, 'fit.dat');
+    System.IOUtils.TFile.WriteAllText(ScanPath, 'raw scan bytes');
+    System.IOUtils.TFile.WriteAllText(FitPath, 'fit result bytes');
+
+    ScanId := CallId('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"scan"}',
+      [Item.Id, ScanPath.Replace('\', '\\'), FileTypeId]));
+    FitId := CallId('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"fit","source_file_id":%d}',
+      [Item.Id, FitPath.Replace('\', '\\'), FileTypeId, ScanId]));
+    ValId := CallId('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":42.5,' +
+      '"source_kind":"Reader","source_file_id":%d,' +
+      '"reader_id":"aps.test","reader_version":"1","key_name":"Thick",' +
+      '"reader_units":"nm","conversion_factor":1}',
+      [Item.Id, NewValueType('S4 thickness', 'nm', False, 0, 0), FitId]));
+    Check(ValId > 0, 'Value created for RO-Crate export');
+
+    Response := Call('export_provenance', Format('{"item_id":%d}', [Item.Id]));
+    try
+      Check(Response.GetValue<Integer>('files') = 2, 'Two files exported');
+      Check(Response.GetValue<Integer>('values') = 1, 'One value exported');
+      Crate := Response.GetValue<TJSONObject>('ro_crate');
+      Graph := Crate.GetValue<TJSONArray>('@graph');
+      FoundDataset := False;
+      FoundDerivedEdge := False;
+      FoundActivity := False;
+      FoundAgent := False;
+      for El in Graph do
+      begin
+        Node := El as TJSONObject;
+        if Node.GetValue<string>('@id') = './' then
+          FoundDataset := True;
+        if Node.FindValue('prov:wasDerivedFrom') <> nil then
+          FoundDerivedEdge := True;
+        if Pos('CreateAction', Node.GetValue<TJSONValue>('@type').ToJSON) > 0 then
+          FoundActivity := True;
+        if Pos('SoftwareApplication', Node.GetValue<TJSONValue>('@type').ToJSON) > 0 then
+          FoundAgent := True;
+      end;
+      Check(FoundDataset and FoundDerivedEdge and FoundActivity and FoundAgent,
+        'RO-Crate graph includes Dataset, prov:wasDerivedFrom, Activity, SoftwareAgent');
+    finally
+      Response.Free;
+    end;
+
+    ZipPath := TPath.Combine(UploadDir, 'export.eln');
+    Response := Call('export_provenance', Format(
+      '{"item_id":%d,"format":"eln-zip","output_path":"%s"}',
+      [Item.Id, ZipPath.Replace('\', '\\')]));
+    try
+      Check(System.IOUtils.TFile.Exists(ZipPath), 'eln-zip file exists');
+      Check(Response.GetValue<Int64>('size') > 0, 'eln-zip reports byte size');
+      Zip := TZipFile.Create;
+      try
+        Zip.Open(ZipPath, zmRead);
+        Check(Zip.IndexOf('ro-crate-metadata.json') >= 0,
+          'eln-zip contains ro-crate-metadata.json');
+        Zip.Read('ro-crate-metadata.json', ZipBytes);
+        MetadataJson := TEncoding.UTF8.GetString(ZipBytes);
+        Check(Pos('prov:wasGeneratedBy', MetadataJson) > 0,
+          'ZIP metadata includes PROV-O predicates');
+      finally
+        Zip.Free;
+      end;
+    finally
+      Response.Free;
+    end;
+
+    ExpectRefused('export_provenance', Format(
+      '{"item_id":%d,"format":"eln-zip","output_path":"%s"}',
+      [Item.Id, TPath.Combine(OutsideDir, 'escape.eln').Replace('\', '\\')]), 'upload root');
+  finally
+    Context.UploadRoot := '';
+    if TDirectory.Exists(UploadDir) then
+      TDirectory.Delete(UploadDir, True);
+    if TDirectory.Exists(OutsideDir) then
+      TDirectory.Delete(OutsideDir, True);
+  end;
+end;
+
+procedure TestFileSourceLineageAndSpecimenMismatchWarning;
+var
+  UploadDir, FilePath: string;
+  Project: TProject;
+  Item, OtherItem: TItem;
+  FileTypeId, ScanId, FitId, OtherScanId, TypeId: Integer;
+  Response, Row: TJSONObject;
+begin
+  UploadDir := NewDownloadRoot;
+  try
+    Context.UploadRoot := UploadDir;
+    Prepare;
+    Project := AddProject(Notebook.Principal);
+    Item := NewItem(Project, 0, '261014A XRR');
+    OtherItem := NewItem(AddProject(Notebook.Principal), 0, '261014B other');
+    FileTypeId := NewFileType('.xrdml');
+    TypeId := NewValueType('S5 thickness', 'nm', False, 0, 0);
+    FilePath := TPath.Combine(UploadDir, 'data.xrdml');
+    System.IOUtils.TFile.WriteAllText(FilePath, 'scan');
+
+    Response := Call('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"261014A_scan"}',
+      [Item.Id, FilePath.Replace('\', '\\'), FileTypeId]));
+    try
+      ScanId := Response.GetValue<Integer>('id');
+      Check(Response.FindValue('warnings') = nil, 'Matching specimen code emits no warning');
+    finally
+      Response.Free;
+    end;
+
+    OtherScanId := CallId('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"261014B_scan"}',
+      [OtherItem.Id, FilePath.Replace('\', '\\'), FileTypeId]));
+    ExpectRefused('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"261014A_fit","source_file_id":%d}',
+      [Item.Id, FilePath.Replace('\', '\\'), FileTypeId, OtherScanId]), 'another project');
+
+    Response := Call('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"261014A_fit","source_file_id":%d}',
+      [Item.Id, FilePath.Replace('\', '\\'), FileTypeId, ScanId]));
+    try
+      FitId := Response.GetValue<Integer>('id');
+      Check(Response.GetValue<Int64>('source_file_id') = ScanId,
+        'upload_file returns source_file_id');
+    finally
+      Response.Free;
+    end;
+
+    Response := Call('list_files', Format('{"item_id":%d}', [Item.Id]));
+    try
+      Row := FindRow(Response.GetValue<TJSONArray>('files'), 'id', FitId);
+      Check(Assigned(Row) and (Row.GetValue<Int64>('source_file_id') = ScanId),
+        'list_files exposes source_file_id');
+    finally
+      Response.Free;
+    end;
+
+    Response := Call('upload_file', Format(
+      '{"item_id":%d,"file_path":"%s","file_type_id":%d,"title":"261014B_wrong"}',
+      [Item.Id, FilePath.Replace('\', '\\'), FileTypeId]));
+    try
+      Check(Response.FindValue('warnings') <> nil, 'upload_file warns on specimen code mismatch');
+      FitId := Response.GetValue<Integer>('id');
+    finally
+      Response.Free;
+    end;
+
+    Response := Call('add_value', Format(
+      '{"item_id":%d,"value_type_id":%d,"value":10,"source_file_id":%d}',
+      [Item.Id, TypeId, FitId]));
+    try
+      Check(Response.FindValue('warnings') <> nil, 'add_value warns on specimen code mismatch');
+    finally
+      Response.Free;
+    end;
+  finally
+    Context.UploadRoot := '';
+    if TDirectory.Exists(UploadDir) then
+      TDirectory.Delete(UploadDir, True);
+  end;
+end;
+
+procedure TestDerivedReplicateUncertaintyAndPerTypeToleranceFactor;
+var
+  Project: TProject;
+  Item: TItem;
+  A1, A2, A3, ForceId, CyclesId, ResTypeId, ValId: Integer;
+  VType: TValueType;
+  Response, Row: TJSONObject;
+begin
+  Prepare;
+  Project := AddProject(Notebook.Principal);
+  Item := NewItem(Project, 0, 'S5c/d test');
+  A1 := AddManual(Item.Id, AreaType, 0.002);
+  A2 := AddManual(Item.Id, AreaType, 0.004);
+  A3 := AddManual(Item.Id, AreaType, 0.006);
+  ForceId := AddManual(Item.Id, ForceType, 5);
+  CyclesId := AddManual(Item.Id, CyclesType, 1000);
+
+  Response := Call('add_derived_value', Format(
+    '{"item_id":%d,"formula_id":"%s","inputs":{"area":[%d,%d,%d],"normal_force":%d,"cycles":%d}}',
+    [Item.Id, WEAR_RATE_FORMULA_ID, A1, A2, A3, ForceId, CyclesId]));
+  try
+    Check(Abs(Response.GetValue<Double>('value') - 4e-7) < 1e-18,
+      'Replicate mean wear rate is 4e-7');
+    Check(Abs(Response.GetValue<Double>('tolerance') - 2e-7) < 1e-18,
+      'Replicate sample SD 0.002 propagates to wear rate tolerance 2e-7');
+  finally
+    Response.Free;
+  end;
+
+  Response := Call('add_derived_value', Format(
+    '{"item_id":%d,"formula_id":"%s","inputs":{"area":[%d],"normal_force":%d,"cycles":%d}}',
+    [Item.Id, WEAR_RATE_FORMULA_ID, A2, ForceId, CyclesId]));
+  try
+    Check(Abs(Response.GetValue<Double>('tolerance')) < 1e-18,
+      'Single zero-tolerance input keeps tolerance 0');
+  finally
+    Response.Free;
+  end;
+
+  ResTypeId := NewValueType('S5d precision resistance', 'Ohm', False, 0, 0);
+  VType := Notebook.Manager.Find<TValueType>(ResTypeId);
+  VType.ToleranceFactor := 1e5;
+  Notebook.Manager.Flush;
+
+  ExpectRefused('add_value', Format(
+    '{"item_id":%d,"value_type_id":%d,"value":10,"tolerance":-0.1}',
+    [Item.Id, ResTypeId]), 'negative');
+
+  Response := Call('list_value_types', '{}');
+  try
+    Row := FindRow(Response.GetValue<TJSONArray>('value_types'), 'id', ResTypeId);
+    Check(Assigned(Row) and (Abs(Row.GetValue<Double>('tolerance_factor') - 100000) < 1e-6),
+      'list_value_types exposes tolerance_factor');
+  finally
+    Response.Free;
+  end;
+
+  ValId := CallId('add_value', Format(
+    '{"item_id":%d,"value_type_id":%d,"value":20000,"tolerance":1,"source_note":"precision meter"}',
+    [Item.Id, ResTypeId]));
+  Check(ValId > 0, 'Per-type tolerance_factor 1e5 accepts 20000 +/- 1 without confirm_out_of_range');
+end;
+
 procedure RunValueSourceTests;
 begin
   RunTest('delete_file dry run lists the Reader values and changes nothing',
@@ -4656,6 +5407,12 @@ begin
     TestGetSeriesTableCellsAreInvariantNumbers);
   RunTest('series tools refuse a project outside the scope', TestSeriesToolsRefuseOutOfScope);
   RunTest('create_series makes a Draft series through MCP', TestCreateSeriesIsDraftViaMcp);
+  RunTest('create_series makes the L9 points of a taguchi design',
+    TestCreateSeriesTaguchiL9GeneratesNinePlannedSlots);
+  RunTest('create_series refuses points together with factor levels',
+    TestCreateSeriesRefusesBothPointsAndFactorLevels);
+  RunTest('create_series refuses level counts that no Taguchi array fits',
+    TestCreateSeriesTaguchiRefusesInvalidLevelCounts);
   RunTest('update_series_plan adds points and changes nothing on refusal',
     TestUpdateSeriesPlanAddsPoints);
   RunTest('update_series_plan refusal changes nothing and success bumps once',
@@ -4710,6 +5467,26 @@ begin
     TestActiveSeriesPlanChangeRefusedViaMcp);
   RunTest('get_values shows a Planned source and report_value_issues lists it',
     TestGetValuesShowsPlanned);
+  RunTest('cite_evidence names not_citable for an item outside the runs',
+    TestCiteEvidenceRefusesNotCitable);
+  RunTest('cite_evidence names planned_value for a Planned value',
+    TestCiteEvidenceRefusesPlannedValue);
+  RunTest('attach_run names run_other_project for a Run of another project',
+    TestAttachRunOtherProjectName);
+  RunTest('stored value objects carry an eln://value url', TestValueObjectsCarryUrl);
+  RunTest('evidence without a value has no value url', TestEvidenceWithoutValueHasNoValueUrl);
+  RunTest('S1 active PluginHost verifies Reader writes and refuses spoofed numbers',
+    TestReaderWriteVerificationEnforcesExtraction);
+  RunTest('S2 MCP initialize clientInfo and meta stamp DataValues and AuditLog',
+    TestClientAndSessionAttributionStamped);
+  RunTest('S3 DataValueHistory records updates and deletes and enforces scope',
+    TestValueHistoryTracksUpdatesAndDeletes);
+  RunTest('S4 export_provenance writes connected RO-Crate PROV-O JSON-LD and eln zip',
+    TestExportProvenanceProducesROCrateAndZip);
+  RunTest('S5b/e upload_file and add_value persist source_file_id and specimen_code_mismatch warning',
+    TestFileSourceLineageAndSpecimenMismatchWarning);
+  RunTest('S5c/d add_derived_value propagates replicate SD and per-type tolerance_factor works',
+    TestDerivedReplicateUncertaintyAndPerTypeToleranceFactor);
 end;
 
 end.

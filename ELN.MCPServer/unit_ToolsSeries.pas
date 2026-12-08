@@ -28,7 +28,9 @@ uses
   unit_SeriesColumn,
   unit_SeriesSlot,
   unit_SeriesTable,
+  unit_SeriesTaguchi,
   unit_SeriesModel,
+  unit_ToolHelpers,
   unit_ToolScope,
   unit_ToolsWrite,
   unit_ValueType;
@@ -119,6 +121,7 @@ begin
     O.AddPair('value', ExactNum(Hit.Value));
     O.AddPair('tol', ExactNum(Hit.Tol));
     O.AddPair('value_id', TJSONNumber.Create(Hit.ValueId));
+    O.AddPair('url', MakeElnValueUrl(Hit.ValueId));
     O.AddPair('item_id', TJSONNumber.Create(Hit.ItemId));
     O.AddPair('source_key', Hit.SourceKey);
     if Hit.Planned then
@@ -344,12 +347,17 @@ begin
   Result := Trim(V.Value);
 end;
 
-function ParseFactors(AArr: TJSONArray): TArray<TSeriesFactorSpec>;
+function ParseFactors(AArr: TJSONArray; out ALevels: TArray<TArray<Double>>;
+  out AWithLevels: Integer): TArray<TSeriesFactorSpec>;
 var
-  I: Integer;
+  I, J, K: Integer;
   O: TJSONObject;
+  V: TJSONValue;
+  Level: Double;
 begin
+  AWithLevels := 0;
   SetLength(Result, AArr.Count);
+  SetLength(ALevels, AArr.Count);
   for I := 0 to AArr.Count - 1 do
   begin
     O := EntryObject(AArr.Items[I], 'factors');
@@ -360,6 +368,21 @@ begin
       Result[I].RangeMin := ParseNumber(O.FindValue('range_min'), 'range_min');
     if (O.FindValue('range_max') <> nil) and not (O.FindValue('range_max') is TJSONNull) then
       Result[I].RangeMax := ParseNumber(O.FindValue('range_max'), 'range_max');
+    V := O.FindValue('levels');
+    if (V = nil) or (V is TJSONNull) then
+      Continue;
+    if not (V is TJSONArray) then
+      raise ESeriesError.Create('levels must be an array of numbers.');
+    Inc(AWithLevels);
+    for J := 0 to TJSONArray(V).Count - 1 do
+    begin
+      Level := ParseNumber(TJSONArray(V).Items[J], 'A level');
+      for K := 0 to High(ALevels[I]) do
+        if SameSeriesLevel(ALevels[I][K], Level) then
+          raise ESeriesError.CreateFmt('A factor lists the level %s twice.',
+            [FloatToStr(Level, TFormatSettings.Invariant)]);
+      ALevels[I] := ALevels[I] + [Level];
+    end;
   end;
 end;
 
@@ -413,15 +436,65 @@ begin
   end;
 end;
 
+function DesignPoints(const Params: TJSONObject; const ALevels: TArray<TArray<Double>>;
+  AWithLevels: Integer; AHasPoints: Boolean; out APoints: TArray<TSeriesPoint>;
+  out AArrayName: string): Boolean;
+var
+  DesignText, Error: string;
+  Kind: TTaguchiArrayKind;
+  L: TArray<Double>;
+begin
+  APoints := nil;
+  AArrayName := '';
+  if not GetOptStr(Params, 'design', DesignText) then
+    DesignText := '';
+  if (DesignText <> '') and (DesignText <> 'manual') and (DesignText <> 'grid')
+    and (DesignText <> 'taguchi') then
+    raise ESeriesError.Create('design must be manual, grid or taguchi.');
+  if AWithLevels = 0 then
+  begin
+    if (DesignText = 'grid') or (DesignText = 'taguchi') then
+      raise ESeriesError.Create('A grid or taguchi design needs levels on every factor.');
+    Exit(False);
+  end;
+  if AHasPoints then
+    raise ESeriesError.Create('Pass either points or factor levels with a design, not both.');
+  if DesignText = 'manual' then
+    raise ESeriesError.Create('A manual design takes points, not factor levels.');
+  if AWithLevels < Length(ALevels) then
+    raise ESeriesError.Create('Give levels for every factor when you use a design.');
+  for L in ALevels do
+    if Length(L) = 0 then
+      raise ESeriesError.Create('Give levels for every factor when you use a design.');
+  if DesignText = '' then
+  begin
+    if Length(ALevels) >= 3 then
+      DesignText := 'taguchi'
+    else
+      DesignText := 'grid';
+  end;
+  if DesignText = 'taguchi' then
+  begin
+    if not BuildTaguchiPoints(ALevels, Kind, APoints, Error) then
+      raise ESeriesError.Create(Error);
+    AArrayName := TaguchiArrayName(Kind);
+  end
+  else if not BuildGridPoints(ALevels, APoints, Error) then
+    raise ESeriesError.Create(Error);
+  Result := True;
+end;
+
 function DoCreateSeries(const Params: TJSONObject;
   const Context: TToolContext): TJSONObject;
 var
   Pid: Integer;
-  Title, Purpose: string;
+  Title, Purpose, ArrayName: string;
   Plan: TSeriesPlan;
-  Points: TArray<TSeriesPoint>;
+  Points, Designed: TArray<TSeriesPoint>;
+  Levels: TArray<TArray<Double>>;
   Arr: TJSONArray;
-  Folder, SeriesId: Integer;
+  Folder, SeriesId, WithLevels: Integer;
+  HasPoints: Boolean;
   Model: TSeriesModel;
 begin
   Pid := GetReqInt(Params, 'project_id');
@@ -431,14 +504,19 @@ begin
     Purpose := '';
   Plan := Default(TSeriesPlan);
   Points := nil;
+  Levels := nil;
+  WithLevels := 0;
   if ParseArray(Params, 'factors', Arr) then
-    Plan.Factors := ParseFactors(Arr);
+    Plan.Factors := ParseFactors(Arr, Levels, WithLevels);
   if ParseArray(Params, 'fixed', Arr) then
     Plan.Fixed := ParseFixed(Arr);
   if ParseArray(Params, 'responses', Arr) then
     Plan.Responses := ParseResponses(Arr);
-  if ParseArray(Params, 'points', Arr) then
+  HasPoints := ParseArray(Params, 'points', Arr);
+  if HasPoints then
     Points := ParsePoints(Arr);
+  if DesignPoints(Params, Levels, WithLevels, HasPoints, Designed, ArrayName) then
+    Points := Designed;
   if GetOptInt(Params, 'target_folder_id', Folder) then
     Plan.TargetFolderId := Folder;
   Model := TSeriesModel.Create(Context.Manager, Context.AccessPolicy, scvMcp);
@@ -450,6 +528,9 @@ begin
   Result := TJSONObject.Create;
   Result.AddPair('series_id', TJSONNumber.Create(SeriesId));
   Result.AddPair('status', STATUS_NAMES[ssDraft]);
+  Result.AddPair('point_count', TJSONNumber.Create(Length(Points)));
+  if ArrayName <> '' then
+    Result.AddPair('taguchi_array', ArrayName);
 end;
 
 function HandleCreateSeries(const Params: TJSONObject;
@@ -465,16 +546,20 @@ end;
 function DoUpdateSeriesPlan(const Params: TJSONObject;
   const Context: TToolContext): TJSONObject;
 var
-  Id, Folder: Integer;
+  Id, Folder, WithLevels: Integer;
   Model: TSeriesModel;
   Summary: TSeriesSummary;
+  Info: TSeriesPlanInfo;
   NewPlan: TSeriesPlan;
-  Purpose, Reason: string;
+  Purpose, Reason, ArrayName: string;
   Arr: TJSONArray;
-  Points: TArray<TSeriesPoint>;
-  HasPurpose, HasPlan: Boolean;
+  Points, Designed: TArray<TSeriesPoint>;
+  Levels: TArray<TArray<Double>>;
+  Point: TSeriesPoint;
+  Slot: TSeriesSlotInfo;
+  HasPurpose, HasPlan, HasPoints, Known: Boolean;
   Added: TArray<Integer>;
-  Slot: Integer;
+  SlotId: Integer;
   AddedArr: TJSONArray;
 begin
   Id := GetReqInt(Params, 'series_id');
@@ -489,12 +574,15 @@ begin
     CheckProjectWriteAccess(Context, Summary.ProjectId);
     if not (Summary.Status in [ssDraft, ssActive]) then
       raise ESeriesError.Create('Only a Draft or Active series can be changed.');
-    NewPlan := Model.GetPlan(Context.User, Id).Plan;
+    Info := Model.GetPlan(Context.User, Id);
+    NewPlan := Info.Plan;
     HasPlan := False;
     HasPurpose := GetOptStr(Params, 'purpose', Purpose);
+    Levels := nil;
+    WithLevels := 0;
     if ParseArray(Params, 'factors', Arr) then
     begin
-      NewPlan.Factors := ParseFactors(Arr);
+      NewPlan.Factors := ParseFactors(Arr, Levels, WithLevels);
       HasPlan := True;
     end;
     if ParseArray(Params, 'fixed', Arr) then
@@ -513,8 +601,19 @@ begin
       HasPlan := True;
     end;
     Points := nil;
-    if ParseArray(Params, 'add_points', Arr) then
+    HasPoints := ParseArray(Params, 'add_points', Arr);
+    if HasPoints then
       Points := ParsePoints(Arr);
+    if DesignPoints(Params, Levels, WithLevels, HasPoints, Designed, ArrayName) then
+      for Point in Designed do
+      begin
+        Known := False;
+        for Slot in Info.Slots do
+          if SameSeriesPoint(Slot.Levels, Point) then
+            Known := True;
+        if not Known then
+          Points := Points + [Point];
+      end;
     if not GetOptStr(Params, 'reason', Reason) then
       Reason := '';
     Added := Model.UpdatePlanAndPoints(Context.User, Id, HasPurpose, Purpose,
@@ -526,8 +625,8 @@ begin
   Result.AddPair('series_id', TJSONNumber.Create(Id));
   AddedArr := TJSONArray.Create;
   Result.AddPair('added_slot_ids', AddedArr);
-  for Slot in Added do
-    AddedArr.Add(Slot);
+  for SlotId in Added do
+    AddedArr.Add(SlotId);
 end;
 
 function HandleUpdateSeriesPlan(const Params: TJSONObject;
@@ -567,12 +666,18 @@ begin
 end;
 
 const
-  FACTORS_HELP = 'Array of {value_type_id, label, range_min, range_max}; the order is ' +
-    'the column order of a point. label (optional) says which parameter it is, ' +
-    'for example "Mo layer"';
+  FACTORS_HELP = 'Array of {value_type_id, label, range_min, range_max, levels}; the ' +
+    'order is the column order of a point. label (optional) says which parameter it ' +
+    'is, for example "Mo layer". levels (optional) is an array of numbers: the levels ' +
+    'of the factor for a grid or taguchi design. Give levels on every factor or on none';
   FIXED_HELP = 'Array of {value_type_id, label, value, tol} held constant for every point';
   RESPONSES_HELP = 'Array of {value_type_id, label} measured as results';
   POINTS_HELP = 'Array of points; a point is an array with one number per factor';
+  DESIGN_HELP = 'How points are made from factor levels: grid (every combination; up ' +
+    'to 3 factors and 27 points), taguchi (orthogonal array L4, L8, L9, L16, L18 or ' +
+    'L27 for 2 to 7 factors) or manual (the points you pass). Default: manual without ' +
+    'levels; with levels grid for 1 or 2 factors and taguchi for 3 or more. Factor ' +
+    'levels and points cannot be passed together';
 
 procedure RegisterSeriesTools(Registry: TToolRegistry);
 begin
@@ -602,13 +707,15 @@ begin
 
   Registry.Register('create_series',
     'Create an experiment series in Draft status with its plan. A human starts the ' +
-    'series in the desktop; this tool cannot start it. Returns series_id and status.',
+    'series in the desktop; this tool cannot start it. Returns series_id, status and ' +
+    'point_count, and taguchi_array (L4, L8, L9, L16, L18 or L27) when a taguchi ' +
+    'design made the points.',
     Schema(['project_id', 'title', 'purpose', 'factors', 'fixed', 'responses',
-      'points', 'target_folder_id'],
+      'points', 'design', 'target_folder_id'],
       [Prop('integer', 'Project id'), Prop('string', 'Series title'),
        Prop('string', 'Purpose of the series'), Prop('array', FACTORS_HELP),
        Prop('array', FIXED_HELP), Prop('array', RESPONSES_HELP),
-       Prop('array', POINTS_HELP),
+       Prop('array', POINTS_HELP), Prop('string', DESIGN_HELP),
        Prop('integer', 'Folder where depositions of the series are made')],
       ['project_id', 'title']),
     HandleCreateSeries, tscProjectScoped, taWrite);
@@ -619,14 +726,16 @@ begin
     'reason is optional. On an Active series only purpose and add_points can change: ' +
     'a change to factors, fixed, responses or target_folder_id is refused, because ' +
     'the plan of an Active series is changed in the desktop. ' +
-    'The call changes everything or nothing.',
+    'The call changes everything or nothing. With factor levels and a design, points ' +
+    'that are already in the plan are skipped.',
     Schema(['series_id', 'purpose', 'factors', 'fixed', 'responses',
-      'target_folder_id', 'add_points', 'reason'],
+      'target_folder_id', 'add_points', 'design', 'reason'],
       [Prop('integer', 'Series id'), Prop('string', 'New purpose'),
        Prop('array', FACTORS_HELP), Prop('array', FIXED_HELP),
        Prop('array', RESPONSES_HELP),
        Prop('integer', 'Folder where depositions are made; 0 clears it'),
-       Prop('array', POINTS_HELP), Prop('string', 'Why the points are added')],
+       Prop('array', POINTS_HELP), Prop('string', DESIGN_HELP),
+       Prop('string', 'Why the points are added')],
       ['series_id']),
     HandleUpdateSeriesPlan, tscProjectScoped, taWrite);
 end;

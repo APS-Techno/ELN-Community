@@ -27,6 +27,7 @@ uses
   unit_DBSetting,
   unit_ValueDrift,
   unit_ReaderValueMapping,
+  unit_ValueHistory,
   unit_ReaderValueMappingModel,
   Bcrypt in '..\ELN.Model\Bcrypt.pas';
 
@@ -862,7 +863,7 @@ begin
   finally
     Opened.Free;
   end;
-  Check(Required, 'format 3 requires explicit upgrade to format 6');
+  Check(Required, 'format 3 requires explicit upgrade to format 7');
   CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(DatabasePath),
     'refused format 3 open preserves bytes');
   BackupPath := TLocalNotebook.Upgrade(DatabasePath);
@@ -871,7 +872,7 @@ begin
     'format 3 backup retains original bytes');
   Notebook := TLocalNotebook.Open(DatabasePath, StorageRoot);
   Setting := Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION');
-  Check(Setting.SettingValue = '6', 'upgrade stamps format 6');
+  Check(Setting.SettingValue = '7', 'upgrade stamps format 7');
   Value := Notebook.Manager.Find<TValue>(ValueId);
   Check(SameValue(Value.Value, 22.79, 1e-9), 'format 3 Thickness value is in nm');
   Check(Value.Description = 'pre-upgrade row', 'format 3 description survives');
@@ -927,7 +928,7 @@ begin
   RetryBackup := TLocalNotebook.Upgrade(DatabasePath);
   Check(RetryBackup <> Backups[0], 'retry keeps the first backup');
   Notebook := TLocalNotebook.Open(DatabasePath, StorageRoot);
-  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '6',
+  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '7',
     'retry completes the migration');
 end;
 
@@ -1011,12 +1012,12 @@ begin
       Opened := TLocalNotebook.Open(DatabasePath, StorageRoot);
     except
       on E: ELocalNotebookUpgradeRequired do
-        Required := Pos('format 6', E.Message) > 0;
+        Required := Pos('format 7', E.Message) > 0;
     end;
   finally
     Opened.Free;
   end;
-  Check(Required, 'format 4 requires explicit upgrade to format 6');
+  Check(Required, 'format 4 requires explicit upgrade to format 7');
   CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(DatabasePath),
     'refused format 4 open preserves bytes');
   BackupPath := TLocalNotebook.Upgrade(DatabasePath);
@@ -1025,8 +1026,8 @@ begin
     'format 4 backup retains original bytes');
 
   Notebook := TLocalNotebook.Open(DatabasePath, StorageRoot);
-  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '6',
-    'upgrade stamps format 6');
+  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '7',
+    'upgrade stamps format 7');
   V := Notebook.Manager.Find<TValue>(ReaderId);
   Check(V.EffectiveSourceKind = vskReader, 'Reader value keeps its kind');
   Check((V.ReaderId = 'aps.zrw') and (V.KeyName = 'Fn') and
@@ -1071,12 +1072,12 @@ begin
       Opened := TLocalNotebook.Open(DatabasePath, StorageRoot);
     except
       on E: ELocalNotebookUpgradeRequired do
-        Required := Pos('format 6', E.Message) > 0;
+        Required := Pos('format 7', E.Message) > 0;
     end;
   finally
     Opened.Free;
   end;
-  Check(Required, 'format 5 requires explicit upgrade to format 6');
+  Check(Required, 'format 5 requires explicit upgrade to format 7');
   CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(DatabasePath),
     'refused format 5 open preserves bytes');
   BackupPath := TLocalNotebook.Upgrade(DatabasePath);
@@ -1085,8 +1086,8 @@ begin
     'format 5 backup retains original bytes');
 
   Notebook := TLocalNotebook.Open(DatabasePath, StorageRoot);
-  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '6',
-    'upgrade stamps format 6');
+  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '7',
+    'upgrade stamps format 7');
   Check(QueryStrings('SELECT COUNT(*) FROM Series')[0] = '0', 'upgrade adds Series');
   Check(QueryStrings('SELECT COUNT(*) FROM SeriesMembers')[0] = '0',
     'upgrade adds SeriesMembers');
@@ -1122,19 +1123,19 @@ begin
       Opened := TLocalNotebook.Open(DatabasePath, StorageRoot);
     except
       on E: ELocalNotebookUpgradeRequired do
-        Required := Pos('format 6', E.Message) > 0;
+        Required := Pos('format 7', E.Message) > 0;
     end;
   finally
     Opened.Free;
   end;
-  Check(Required, 'pre-release format 6 without ' + TableName +
+  Check(Required, 'pre-release format 7 without ' + TableName +
     ' asks to finish the upgrade');
   CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(DatabasePath),
     'asking preserves bytes for ' + TableName);
 
   BackupPath := TLocalNotebook.Upgrade(DatabasePath);
-  Check(Pos('format6-backup', ExtractFileName(BackupPath)) > 0,
-    'backup name marks format 6 for ' + TableName);
+  Check(Pos('format7-backup', ExtractFileName(BackupPath)) > 0,
+    'backup name marks format 7 for ' + TableName);
   CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(BackupPath),
     'backup holds the pre-upgrade bytes for ' + TableName);
 
@@ -1188,8 +1189,46 @@ begin
   Check(FindValueType('Normal force', 'N') <> nil, 'Normal force N exists');
   Check(FindValueType('Cycles', '') <> nil, 'Cycles exists');
   Check(FindValueType('Wear rate', WearRateUnits) <> nil, 'Wear rate exists');
-  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '6',
-    'a new notebook is format 6');
+  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '7',
+    'a new notebook is format 7');
+end;
+
+procedure TestFormat6UpgradesToFormat7;
+var
+  Before: TBytes;
+  BackupPath: string;
+  Opened: TLocalNotebook;
+  Required: Boolean;
+begin
+  CreateFixtureNotebook;
+  ExecuteSQL('DROP TABLE DataValueHistory');
+  ExecuteSQL('UPDATE DBSettings SET SettingValue = ''6'' ' +
+    'WHERE SettingKey = ''COMMUNITY_FORMAT_VERSION''');
+  FreeAndNil(Notebook);
+
+  Before := System.IOUtils.TFile.ReadAllBytes(DatabasePath);
+  Required := False;
+  Opened := nil;
+  try
+    try
+      Opened := TLocalNotebook.Open(DatabasePath, StorageRoot);
+    except
+      on E: ELocalNotebookUpgradeRequired do
+        Required := Pos('format 7', E.Message) > 0;
+    end;
+  finally
+    Opened.Free;
+  end;
+  Check(Required, 'format 6 requires explicit upgrade to format 7');
+  BackupPath := TLocalNotebook.Upgrade(DatabasePath);
+  Check(Pos('format6-backup', BackupPath) > 0, 'backup identifies format 6');
+  CheckBytes(Before, System.IOUtils.TFile.ReadAllBytes(BackupPath),
+    'format 6 backup retains original bytes');
+  Notebook := TLocalNotebook.Open(DatabasePath, StorageRoot);
+  Check(Notebook.Manager.Find<TDBSetting>('COMMUNITY_FORMAT_VERSION').SettingValue = '7',
+    'upgrade stamps format 7');
+  Check(QueryStrings('SELECT COUNT(*) FROM DataValueHistory')[0] = '0',
+    'upgrade adds DataValueHistory');
 end;
 
 type
@@ -1369,8 +1408,10 @@ begin
         procedure begin CheckPreReleaseFormat6Completes(TableName) end);
     RunTest('pre-release format 6 without plan labels finishes its upgrade',
       TestPreReleaseFormat6GainsEntryLabels);
-    RunTest('new notebook is format 6 with the Derived value types',
+    RunTest('new notebook is format 7 with the Derived value types',
       TestFreshNotebookSeedsDerivedTypes);
+    RunTest('format 6 upgrades to format 7 and adds DataValueHistory',
+      TestFormat6UpgradesToFormat7);
     WriteLn(Format('%d passed; %d failed', [Passed, Failed]));
     if Failed > 0 then
       ExitCode := 1;

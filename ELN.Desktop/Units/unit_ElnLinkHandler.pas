@@ -5,21 +5,34 @@ interface
 
 uses
   System.Classes,
-  unit_ELNPluginCore;
+  Aurelius.Engine.ObjectManager,
+  unit_ELNPluginCore, unit_Item, unit_User, unit_ProjectAccessPolicy;
 
 type
   TItemNavigationProc = reference to procedure(
     ProjectID, FolderID, ItemID: Integer);
+  TValueNavigationProc = reference to procedure(
+    ProjectID, FolderID, ItemID, ValueID: Integer);
+
+  TGoToTarget = (gtItem, gtValue);
 
   TElnLinkHandler = class(TInterfacedObject, IElnLinkHandler)
   private
     FNavigate: TItemNavigationProc;
+    FNavigateValue: TValueNavigationProc;
   public
-    constructor Create(const ANavigate: TItemNavigationProc);
+    constructor Create(const ANavigate: TItemNavigationProc;
+      const ANavigateValue: TValueNavigationProc = nil);
     function HandleLink(const Url: string): Boolean;
   end;
 
-procedure InstallElnLinkHandler(const ANavigate: TItemNavigationProc);
+function BuildGoToUrl(ATarget: TGoToTarget; const RawInput: string): string;
+function FindReadableValue(AManager: TObjectManager; AUser: TUser;
+  const AAccess: IProjectAccessPolicy; AValueId: Integer): TValue;
+
+procedure InstallElnLinkHandler(const ANavigate: TItemNavigationProc); overload;
+procedure InstallElnLinkHandler(const ANavigate: TItemNavigationProc;
+  const ANavigateValue: TValueNavigationProc); overload;
 procedure UninstallElnLinkHandler;
 
 // Set when an eln:// URL arrives via argv or WM_COPYDATA before the
@@ -34,13 +47,31 @@ implementation
 
 uses
   System.SysUtils, System.NetEncoding, System.StrUtils,
-  Aurelius.Engine.ObjectManager,
   Aurelius.Criteria.Base, Aurelius.Criteria.Linq,
   unit_ELNDB_Dictionary,
   // unit_DataModel must come AFTER unit_ItemTypes — the latter exports an
   // unscoped `Model` enum value (TItemType.Model) that would otherwise shadow
   // the `Model: TDataModel` global.
-  unit_Item, unit_ItemTypes, unit_DataModel;
+  unit_ItemTypes, unit_DataModel;
+
+const
+  ELN_PREFIX = 'eln://';
+
+function BuildGoToUrl(ATarget: TGoToTarget; const RawInput: string): string;
+var
+  Trimmed: string;
+begin
+  Trimmed := Trim(RawInput);
+  if Trimmed = '' then
+    Exit('');
+  if StartsText(ELN_PREFIX, Trimmed) then
+    Exit(Trimmed);
+  case ATarget of
+    gtValue: Result := ELN_PREFIX + 'value/' + Trimmed;
+  else
+    Result := ELN_PREFIX + 'item/' + Trimmed;
+  end;
+end;
 
 function UrlDecode(const S: string): string;
 begin
@@ -49,15 +80,13 @@ end;
 
 function ParseElnUrl(const Url: string;
   out Kind, Ref: string): Boolean;
-const
-  PREFIX = 'eln://';
 var
   Body: string;
   SlashPos: Integer;
 begin
   Result := False;
-  if not StartsText(PREFIX, Url) then Exit;
-  Body := Copy(Url, Length(PREFIX) + 1, MaxInt);
+  if not StartsText(ELN_PREFIX, Url) then Exit;
+  Body := Copy(Url, Length(ELN_PREFIX) + 1, MaxInt);
 
   SlashPos := Pos('#', Body);
   if SlashPos > 0 then SetLength(Body, SlashPos - 1);
@@ -81,6 +110,21 @@ begin
   Mgr := Model.Manager;
   Result := Mgr.Find<TItem>(ID);
   if Assigned(Result) and Result.IsDeleted then
+    Result := nil;
+end;
+
+function FindReadableValue(AManager: TObjectManager; AUser: TUser;
+  const AAccess: IProjectAccessPolicy; AValueId: Integer): TValue;
+var
+  Owner: TItem;
+begin
+  Result := nil;
+  if AValueId <= 0 then Exit;
+  Result := AManager.Find<TValue>(AValueId);
+  if Result = nil then Exit;
+  Owner := Result.Item;
+  if (Owner = nil) or Owner.IsDeleted or
+     not AAccess.CanRead(AManager, AUser, Owner.ProjectID) then
     Result := nil;
 end;
 
@@ -123,16 +167,19 @@ begin
 end;
 
 
-constructor TElnLinkHandler.Create(const ANavigate: TItemNavigationProc);
+constructor TElnLinkHandler.Create(const ANavigate: TItemNavigationProc;
+  const ANavigateValue: TValueNavigationProc);
 begin
   inherited Create;
   FNavigate := ANavigate;
+  FNavigateValue := ANavigateValue;
 end;
 
 function TElnLinkHandler.HandleLink(const Url: string): Boolean;
 var
   Kind, Ref: string;
   Item: TItem;
+  Value: TValue;
   ID: Integer;
 begin
   Result := False;
@@ -140,23 +187,40 @@ begin
   if not ParseElnUrl(Url, Kind, Ref) then Exit;
 
   Item := nil;
+  Value := nil;
   if Kind = 'item' then
   begin
     if TryStrToInt(Ref, ID) then
       Item := FindItemById(ID);
   end
   else if Kind = 'specimen' then
-    Item := FindSpecimenByTitle(UrlDecode(Ref));
+    Item := FindSpecimenByTitle(UrlDecode(Ref))
+  else if Kind = 'value' then
+  begin
+    if TryStrToInt(Ref, ID) then
+      Value := FindReadableValue(Model.Manager, Model.User, Model.Access, ID);
+    if Assigned(Value) then
+      Item := Value.Item;
+  end;
 
   if not Assigned(Item) then Exit;
 
-  FNavigate(Item.ProjectID, Item.FolderID, Item.Id);
+  if Assigned(Value) and Assigned(FNavigateValue) then
+    FNavigateValue(Item.ProjectID, Item.FolderID, Item.Id, Value.Id)
+  else
+    FNavigate(Item.ProjectID, Item.FolderID, Item.Id);
   Result := True;
 end;
 
 procedure InstallElnLinkHandler(const ANavigate: TItemNavigationProc);
 begin
   ElnLinkHandler := TElnLinkHandler.Create(ANavigate);
+end;
+
+procedure InstallElnLinkHandler(const ANavigate: TItemNavigationProc;
+  const ANavigateValue: TValueNavigationProc);
+begin
+  ElnLinkHandler := TElnLinkHandler.Create(ANavigate, ANavigateValue);
 end;
 
 procedure UninstallElnLinkHandler;

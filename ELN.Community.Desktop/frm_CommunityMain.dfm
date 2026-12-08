@@ -487,6 +487,14 @@ object frmCommunityMain: TfrmCommunityMain
         ShortCut = 16455
         OnClick = CommandClick
       end
+      object miGoToValue: TMenuItem
+        Caption = 'Go to Value...'
+        ImageIndex = 25
+        ImageName = 'Value'
+        Tag = 32
+        ShortCut = 24647
+        OnClick = CommandClick
+      end
       object miNavigateSep: TMenuItem
         Caption = '-'
       end

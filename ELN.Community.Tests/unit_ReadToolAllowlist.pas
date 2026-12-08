@@ -3,10 +3,11 @@
 interface
 
 const
-  READ_TOOL_NAMES: array[0..37] of string = (
+  READ_TOOL_NAMES: array[0..39] of string = (
     'check_storage',
     'check_value_drift',
     'correlate_values',
+    'export_provenance',
     'extract_file_data',
     'extract_file_key_values',
     'find_hypotheses_for_item',
@@ -22,6 +23,7 @@ const
     'get_protocols',
     'get_series_table',
     'get_signatures',
+    'get_value_history',
     'get_values',
     'list_action_types',
     'list_audit_rules',

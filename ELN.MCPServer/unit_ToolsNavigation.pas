@@ -501,6 +501,8 @@ begin
       Obj.AddPair('title', F.Title);
       Obj.AddPair('full_name', F.FullName);
       Obj.AddPair('hash', F.Hash);
+      if F.SourceFileId.HasValue then
+        Obj.AddPair('source_file_id', TJSONNumber.Create(F.SourceFileId.Value));
       Obj.AddPair('created_date', DateToISO(F.CreatedDate));
       Obj.AddPair('is_deleted', TJSONBool.Create(InBin));
       FilesArr.AddElement(Obj);
@@ -512,6 +514,7 @@ begin
     begin
       Obj := TJSONObject.Create;
       Obj.AddPair('id', TJSONNumber.Create(V.Id));
+      Obj.AddPair('url', MakeElnValueUrl(V.Id));
       Obj.AddPair('value', SmartNum(V.Value));
       Obj.AddPair('tolerance', SmartNum(V.Tol));
       Obj.AddPair('description', V.Description);
@@ -1140,7 +1143,8 @@ begin
     'The item and each entry in the children array include a `url` field — ' +
     'an eln://item/N (or eln://specimen/<title>) link that opens the item ' +
     'in the desktop ELN client when clicked in a markdown-rendering chat ' +
-    'client.',
+    'client. Each stored value includes a url field - an eln://value/N link ' +
+    'that opens the value the same way.',
     MakeGetItemSchema, HandleGetItem, tscProjectScoped, taRead);
 
   Registry.Register('search',

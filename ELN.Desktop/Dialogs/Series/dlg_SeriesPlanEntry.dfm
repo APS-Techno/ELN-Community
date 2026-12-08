@@ -3,7 +3,7 @@ object dlgSeriesPlanEntry: TdlgSeriesPlanEntry
   Top = 0
   BorderStyle = bsDialog
   Caption = 'Plan entry'
-  ClientHeight = 300
+  ClientHeight = 351
   ClientWidth = 520
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -89,9 +89,24 @@ object dlgSeriesPlanEntry: TdlgSeriesPlanEntry
     TabOrder = 4
     OnChange = NumberChange
   end
+  object lblLevels: TLabel
+    Left = 244
+    Top = 161
+    Width = 177
+    Height = 15
+    Caption = 'Levels (optional, separate with ;)'
+  end
+  object edLevels: TEdit
+    Left = 244
+    Top = 181
+    Width = 268
+    Height = 23
+    TabOrder = 5
+    TextHint = '100; 200; 300'
+  end
   object lblConversion: TLabel
     Left = 244
-    Top = 157
+    Top = 208
     Width = 268
     Height = 30
     AutoSize = False
@@ -105,7 +120,7 @@ object dlgSeriesPlanEntry: TdlgSeriesPlanEntry
   end
   object lblHint: TLabel
     Left = 244
-    Top = 191
+    Top = 242
     Width = 268
     Height = 62
     AutoSize = False
@@ -120,12 +135,12 @@ object dlgSeriesPlanEntry: TdlgSeriesPlanEntry
   object pnlButtons: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 257
+    Top = 308
     Width = 514
     Height = 40
     Align = alBottom
     BorderOuter = fsFlatRounded
-    TabOrder = 5
+    TabOrder = 6
     object btnOK: TButton
       Left = 322
       Top = 6

@@ -14,15 +14,17 @@ type
 
   THypRefusal = (hrOk, hrNotAllowed, hrFinal, hrNeedsComment,
     hrNeedsConclusion, hrNeedsOutcome, hrNeedsEvidence, hrLocked,
-    hrNeedsTitle, hrNeedsStatement, hrNeedsChange, hrCommentTooLong);
+    hrNeedsTitle, hrNeedsStatement, hrNeedsChange, hrCommentTooLong,
+    hrPlannedValue, hrNotCitable, hrRunOtherProject);
 
   THypFacts = record
     HasComment: Boolean;
     HasConclusion: Boolean;
     HasOutcome: Boolean;
     EvidenceCount: Integer;
+    SelfReview: Boolean;
     class function Make(AHasComment, AHasConclusion, AHasOutcome: Boolean;
-      AEvidenceCount: Integer): THypFacts; static;
+      AEvidenceCount: Integer; ASelfReview: Boolean = False): THypFacts; static;
   end;
 
   THypField = (hfTitle, hfStatement, hfChange, hfKeyValueType);
@@ -35,10 +37,12 @@ const
   HypRefusalNames: array[THypRefusal] of string = ('ok', 'not_allowed',
     'final', 'needs_comment', 'needs_conclusion', 'needs_outcome',
     'needs_evidence', 'locked', 'needs_title', 'needs_statement',
-    'needs_change', 'comment_too_long');
+    'needs_change', 'comment_too_long', 'planned_value', 'not_citable',
+    'run_other_project');
 
   MAX_HYP_COMMENT = 500;
 
+function CheckConclusionFacts(const AFacts: THypFacts): THypRefusal;
 function IsGateTransition(AFrom, ATo: THypothesisStatus): Boolean;
 function GateOfTransition(AFrom, ATo: THypothesisStatus;
   out AGate: THypothesisGate): Boolean;
@@ -62,12 +66,13 @@ uses
   System.SysUtils;
 
 class function THypFacts.Make(AHasComment, AHasConclusion, AHasOutcome: Boolean;
-  AEvidenceCount: Integer): THypFacts;
+  AEvidenceCount: Integer; ASelfReview: Boolean): THypFacts;
 begin
   Result.HasComment := AHasComment;
   Result.HasConclusion := AHasConclusion;
   Result.HasOutcome := AHasOutcome;
   Result.EvidenceCount := AEvidenceCount;
+  Result.SelfReview := ASelfReview;
 end;
 
 function GateOfTransition(AFrom, ATo: THypothesisStatus;
@@ -92,6 +97,14 @@ begin
   Result := GateOfTransition(AFrom, ATo, G);
 end;
 
+function CheckConclusionFacts(const AFacts: THypFacts): THypRefusal;
+begin
+  if not AFacts.HasConclusion then Exit(hrNeedsConclusion);
+  if not AFacts.HasOutcome then Exit(hrNeedsOutcome);
+  if AFacts.EvidenceCount < 1 then Exit(hrNeedsEvidence);
+  Result := hrOk;
+end;
+
 function CheckTransition(AFrom, ATo: THypothesisStatus; AActors: THypActors;
   const AFacts: THypFacts): THypRefusal;
 begin
@@ -107,17 +120,14 @@ begin
   if (AFrom = hsProposed) and (ATo = hsRejected) then
   begin
     if not (haProposalApprover in AActors) then Exit(hrNotAllowed);
-    if not AFacts.HasComment then Exit(hrNeedsComment);
+    if not AFacts.SelfReview and not AFacts.HasComment then Exit(hrNeedsComment);
     Exit(hrOk);
   end;
 
   if (AFrom = hsApproved) and (ATo = hsInReview) then
   begin
     if AActors * [haAuthor, haWriter] = [] then Exit(hrNotAllowed);
-    if not AFacts.HasConclusion then Exit(hrNeedsConclusion);
-    if not AFacts.HasOutcome then Exit(hrNeedsOutcome);
-    if AFacts.EvidenceCount < 1 then Exit(hrNeedsEvidence);
-    Exit(hrOk);
+    Exit(CheckConclusionFacts(AFacts));
   end;
 
   if (AFrom = hsInReview) and (ATo = hsAccepted) then
@@ -129,7 +139,7 @@ begin
   if (AFrom = hsInReview) and (ATo = hsApproved) then
   begin
     if not (haConclusionApprover in AActors) then Exit(hrNotAllowed);
-    if not AFacts.HasComment then Exit(hrNeedsComment);
+    if not AFacts.SelfReview and not AFacts.HasComment then Exit(hrNeedsComment);
     Exit(hrOk);
   end;
 
@@ -188,6 +198,9 @@ begin
     hrNeedsStatement:  Result := 'A statement (what you expect and why) is required.';
     hrNeedsChange:     Result := 'Describe what differs from the parent hypothesis.';
     hrCommentTooLong:  Result := Format('The comment is longer than %d characters.', [MAX_HYP_COMMENT]);
+    hrPlannedValue:    Result := 'This value is planned and not confirmed yet. Confirm it on its item first.';
+    hrNotCitable:      Result := 'Evidence must come from an attached item or an item under it.';
+    hrRunOtherProject: Result := 'A Run item must belong to the hypothesis''s project; attach it as a Reference instead.';
   else
     Result := 'Refused.';
   end;

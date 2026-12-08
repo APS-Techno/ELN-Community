@@ -66,6 +66,9 @@ type
     [Description('Highest plausible value in the type units; NULL means no upper limit')]
     FRangeMax: Nullable<Double>;
 
+    [Column('ToleranceFactor', [])]
+    FToleranceFactor: Nullable<Double>;
+
   public
     property Id: Integer read FId write FId;
     property Symbol: string read FSymbol write FSymbol;
@@ -79,6 +82,7 @@ type
     property ModifiedBy: Nullable<Integer> read FModifiedBy write FModifiedBy;
     property RangeMin: Nullable<Double> read FRangeMin write FRangeMin;
     property RangeMax: Nullable<Double> read FRangeMax write FRangeMax;
+    property ToleranceFactor: Nullable<Double> read FToleranceFactor write FToleranceFactor;
   end;
 
 implementation

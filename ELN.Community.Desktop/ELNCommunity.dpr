@@ -19,6 +19,8 @@ uses
   frame_Dashboard in '..\ELN.Desktop\Views\frame_Dashboard.pas',
   frame_Hypotheses in '..\ELN.Desktop\Views\frame_Hypotheses.pas',
   frame_Series in '..\ELN.Desktop\Views\frame_Series.pas',
+  frm_HypothesesWindow in '..\ELN.Desktop\Forms\frm_HypothesesWindow.pas' {frmHypothesesWindow},
+  frm_SeriesWindow in '..\ELN.Desktop\Forms\frm_SeriesWindow.pas' {frmSeriesWindow},
   editor_FileTypes in '..\ELN.Desktop\Editors\editor_FileTypes.pas' {edFileTypes},
   editor_EquipmentTypes in '..\ELN.Desktop\Editors\editor_EquipmentTypes.pas' {edEquipmentTypes},
   editor_Equipment in '..\ELN.Desktop\Editors\editor_Equipment.pas' {edEquipment},
@@ -102,6 +104,7 @@ begin
   end;
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
+  Application.ModalPopupMode := pmAuto;
   Application.Title := 'ELN Community';
   Splash := TfrmCommunitySplash.Display;
   try

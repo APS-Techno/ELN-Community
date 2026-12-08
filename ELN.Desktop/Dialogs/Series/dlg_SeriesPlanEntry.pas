@@ -24,6 +24,8 @@ type
     edFirst: TEdit;
     lblSecond: TLabel;
     edSecond: TEdit;
+    lblLevels: TLabel;
+    edLevels: TEdit;
     lblConversion: TLabel;
     lblHint: TLabel;
     pnlButtons: TRzPanel;
@@ -49,11 +51,12 @@ type
       out AValue: Double; out AHasValue: Boolean): Boolean;
     function SelectedTypeId: Integer;
     function SelectedUnits: string;
+    function CheckLevels: Boolean;
   public
     destructor Destroy; override;
     class function ExecuteFactor(AManager: TObjectManager;
       const AUsed: TArray<Integer>; ALabelOnly: Boolean;
-      var AFactor: TSeriesFactorSpec): Boolean; static;
+      var AFactor: TSeriesFactorSpec; var ALevels: string): Boolean; static;
     class function ExecuteFixed(AManager: TObjectManager;
       const AUsed: TArray<Integer>; var AFixed: TSeriesFixedSpec): Boolean; static;
     class function ExecuteResponse(AManager: TObjectManager;
@@ -69,7 +72,11 @@ uses
   Aurelius.Types.Nullable,
   unit_ValueTypeCategories,
   unit_UnitConverter,
-  unit_SeriesPlanInput;
+  unit_SeriesPlanInput,
+  unit_SeriesTaguchi;
+
+const
+  LEVELS_SHIFT = 51;
 
 destructor TdlgSeriesPlanEntry.Destroy;
 begin
@@ -254,6 +261,15 @@ begin
   lblSecond.Visible := AKind <> sekResponse;
   edSecond.Visible := AKind <> sekResponse;
   lblConversion.Visible := AKind <> sekResponse;
+  lblLevels.Visible := AKind = sekFactor;
+  edLevels.Visible := AKind = sekFactor;
+  if AKind <> sekFactor then
+  begin
+    lblConversion.Top := lblConversion.Top - LEVELS_SHIFT;
+    if AKind = sekFixed then
+      lblHint.Top := lblHint.Top - LEVELS_SHIFT;
+    ClientHeight := ClientHeight - LEVELS_SHIFT;
+  end;
 
   FTypes := AManager.Find<TValueType>.List;
   for I := FTypes.Count - 1 downto 0 do
@@ -310,6 +326,31 @@ begin
   end;
 end;
 
+function TdlgSeriesPlanEntry.CheckLevels: Boolean;
+var
+  Levels: TArray<Double>;
+  Level: Double;
+  Error: string;
+begin
+  Result := False;
+  if not TryParseLevels(edLevels.Text, SelectedUnits, FormatSettings, Levels, Error) then
+  begin
+    MessageDlg(Error, mtWarning, [mbOK], 0);
+    edLevels.SetFocus;
+    Exit;
+  end;
+  for Level in Levels do
+    if (FHasFirst and (Level < FFirst) and not SameSeriesLevel(Level, FFirst)) or
+      (FHasSecond and (Level > FSecond) and not SameSeriesLevel(Level, FSecond)) then
+    begin
+      MessageDlg(Format('The level %s is outside the range.', [SeriesNumberText(Level)]),
+        mtWarning, [mbOK], 0);
+      edLevels.SetFocus;
+      Exit;
+    end;
+  Result := True;
+end;
+
 procedure TdlgSeriesPlanEntry.btnOKClick(Sender: TObject);
 begin
   if SelectedTypeId = 0 then
@@ -337,13 +378,15 @@ begin
       edSecond.SetFocus;
       Exit;
     end;
+    if (FKind = sekFactor) and edLevels.Enabled and not CheckLevels then
+      Exit;
   end;
   ModalResult := mrOk;
 end;
 
 class function TdlgSeriesPlanEntry.ExecuteFactor(AManager: TObjectManager;
   const AUsed: TArray<Integer>; ALabelOnly: Boolean;
-  var AFactor: TSeriesFactorSpec): Boolean;
+  var AFactor: TSeriesFactorSpec; var ALevels: string): Boolean;
 var
   Dlg: TdlgSeriesPlanEntry;
 begin
@@ -355,12 +398,14 @@ begin
       Dlg.edFirst.Text := SeriesNumberText(AFactor.RangeMin.Value);
     if AFactor.RangeMax.HasValue then
       Dlg.edSecond.Text := SeriesNumberText(AFactor.RangeMax.Value);
+    Dlg.edLevels.Text := ALevels;
     if ALabelOnly then
     begin
       Dlg.lbCategory.Enabled := False;
       Dlg.lbType.Enabled := False;
       Dlg.edFirst.Enabled := False;
       Dlg.edSecond.Enabled := False;
+      Dlg.edLevels.Enabled := False;
       Dlg.lblHint.Caption := 'The series has points, so only the label can change.';
     end;
     Result := Dlg.ShowModal = mrOk;
@@ -376,6 +421,8 @@ begin
         AFactor.RangeMax := Dlg.FSecond
       else
         AFactor.RangeMax := SNull;
+      if Dlg.edLevels.Enabled then
+        ALevels := Trim(Dlg.edLevels.Text);
     end;
   finally
     Dlg.Free;

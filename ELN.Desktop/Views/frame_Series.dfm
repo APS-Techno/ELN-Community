@@ -394,10 +394,21 @@ object frameSeries: TframeSeries
           TabOrder = 2
           OnClick = PlotOptionChange
         end
+        object chkLevelMeans: TCheckBox
+          AlignWithMargins = True
+          Left = 5
+          Top = 118
+          Width = 190
+          Height = 19
+          Align = alTop
+          Caption = 'Level means (Taguchi)'
+          TabOrder = 3
+          OnClick = PlotOptionChange
+        end
         object lblY: TLabel
           AlignWithMargins = True
           Left = 5
-          Top = 115
+          Top = 143
           Width = 190
           Height = 15
           Align = alTop
@@ -422,13 +433,13 @@ object frameSeries: TframeSeries
         object clbY: TCheckListBox
           AlignWithMargins = True
           Left = 5
-          Top = 133
+          Top = 161
           Width = 190
-          Height = 286
+          Height = 258
           OnClickCheck = PlotOptionChange
           Align = alClient
           ItemHeight = 17
-          TabOrder = 3
+          TabOrder = 4
         end
       end
       object pnlPlot: TRzPanel
@@ -446,6 +457,7 @@ object frameSeries: TframeSeries
           Top = 5
           Width = 353
           Height = 493
+          Legend.LegendStyle = lsSeries
           Legend.ResizeChart = False
           Title.Text.Strings = (
             'Series')

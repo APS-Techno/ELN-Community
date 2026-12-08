@@ -72,10 +72,31 @@ object frameItemTree: TframeItemTree
       Visible = False
       ExplicitWidth = 38
     end
-    object pnlLinks: TRzPanel
+    object lblHypotheses: TRzLabel
       AlignWithMargins = True
       Left = 12
       Top = 72
+      Width = 617
+      Height = 17
+      Cursor = crHandPoint
+      Margins.Left = 10
+      Align = alTop
+      Caption = 'Hypotheses:'
+      Font.Charset = DEFAULT_CHARSET
+      Font.Color = clWindowText
+      Font.Height = -13
+      Font.Name = 'Segoe UI'
+      Font.Style = [fsUnderline]
+      ParentFont = False
+      Transparent = True
+      Visible = False
+      OnClick = lblHypothesesClick
+      ExplicitWidth = 66
+    end
+    object pnlLinks: TRzPanel
+      AlignWithMargins = True
+      Left = 12
+      Top = 92
       Width = 617
       Height = 44
       Margins.Left = 10
@@ -832,6 +853,10 @@ object frameItemTree: TframeItemTree
       ImageIndex = 71
       OnClick = miLinkToPlanPointClick
     end
+  end
+  object pmItemHypotheses: TPopupMenu
+    Left = 614
+    Top = 380
   end
   object tmrStartup: TTimer
     Enabled = False

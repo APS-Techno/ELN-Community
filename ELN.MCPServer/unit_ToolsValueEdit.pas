@@ -17,6 +17,7 @@ uses
   unit_AuditLog, unit_AuditHelper, unit_ConflictHandler, unit_SignatureModel,
   unit_Hypothesis, unit_HypothesisGuard,
   unit_AnalysisSettingsModel, unit_DerivedValueModel,
+  unit_ValueHistoryModel, unit_ReaderWriteVerify,
   unit_ValueSource, unit_ValueChecks, unit_TimeHelper,
   unit_JSONCompact, unit_ToolScope, unit_ToolHelpers, unit_ToolsWrite;
 
@@ -201,6 +202,7 @@ var
   Removals: TArray<TRemoval>;
   Settings: TAnalysisSettingsModel;
   I: Integer;
+  OldSnap: string;
 begin
   SetLength(Targets, Length(ValueIds));
   SetLength(Removals, Length(ValueIds));
@@ -236,20 +238,26 @@ begin
       Transaction := TConflictHandler.BeginOperationTransaction(Context.Manager);
       Committed := False;
       try
+        Settings := TAnalysisSettingsModel.Create(Operation);
         try
           for I := 0 to High(Targets) do
           begin
-            Targets[I].Item.Values.Remove(Targets[I]);
-            Operation.Remove(Targets[I]);
+            Settings.LoadSnapshot(Targets[I], OldSnap);
+            RecordValueHistory(Operation, Targets[I], 'Delete', OldSnap,
+              Context.User.Id, Context.ClientInfo, Context.SessionId);
           end;
-          Operation.Flush;
-        except
-          on E: EVersionedConcurrencyControl do
-            raise Exception.Create('A value changed elsewhere while it was ' +
-              'removed. Nothing was removed; read the values again and retry.');
-        end;
-        Settings := TAnalysisSettingsModel.Create(Operation);
-        try
+          try
+            for I := 0 to High(Targets) do
+            begin
+              Targets[I].Item.Values.Remove(Targets[I]);
+              Operation.Remove(Targets[I]);
+            end;
+            Operation.Flush;
+          except
+            on E: EVersionedConcurrencyControl do
+              raise Exception.Create('A value changed elsewhere while it was ' +
+                'removed. Nothing was removed; read the values again and retry.');
+          end;
           for I := 0 to High(Removals) do
             Settings.DeleteForValue(Removals[I].ReaderId, Removals[I].ValueId);
         finally
@@ -257,7 +265,8 @@ begin
         end;
         for I := 0 to High(Removals) do
           RecordAudit(Operation, aetItem, Removals[I].ItemId, aoUpdate,
-            Context.User.Id, RemovalAuditText(Removals[I], Reason));
+            Context.User.Id, RemovalAuditText(Removals[I], Reason),
+            Context.ClientInfo, Context.SessionId, Context.DeviceId);
         Transaction.Commit;
         Committed := True;
       finally
@@ -388,11 +397,15 @@ var
   Committed: Boolean;
   Settings: TAnalysisSettingsModel;
   Previous: TJSONObject;
+  Verifier: TReaderWriteVerifier;
+  EffectiveSnap: string;
 begin
   CheckUpdateParams(Params);
   ValueId := GetReqInt(Params, 'value_id');
   HasValue := GetOptNum(Params, 'value', NewValue);
   HasTol := GetOptNum(Params, 'tolerance', NewTol);
+  if HasTol and (NewTol < 0) then
+    raise Exception.Create('tolerance must not be negative');
   HasDesc := GetOptStr(Params, 'description', NewDesc);
   if HasDesc then
     CheckMaxLen(NewDesc, 'description', MAX_DESC_LEN);
@@ -481,6 +494,21 @@ begin
         (HasVersion and (NewVersion <> Val.ReaderVersion)) or
         (HasSnapshot and (Completed <> OldSnapshot));
 
+      if Changed and (Source.Kind = vskReader) and
+        (HasValue or HasVersion or HasSnapshot) then
+      begin
+        if HasSnapshot then
+          EffectiveSnap := Completed
+        else
+          EffectiveSnap := OldSnapshot;
+        Verifier := TReaderWriteVerifier.Create(Context);
+        try
+          Verifier.Verify(Source, NewValue, EffectiveSnap);
+        finally
+          Verifier.Free;
+        end;
+      end;
+
       Previous := PreviousJSON(Val);
       try
         if Changed then
@@ -490,6 +518,8 @@ begin
           Transaction := TConflictHandler.BeginOperationTransaction(Context.Manager);
           Committed := False;
           try
+            RecordValueHistory(Operation, Val, 'Update', OldSnapshot,
+              Context.User.Id, Context.ClientInfo, Context.SessionId);
             Val.Value := NewValue;
             Val.Tol := NewTol;
             Val.Description := NewDesc;
@@ -512,7 +542,8 @@ begin
               else
                 Settings.SaveSnapshot(Source.ReaderId, ValueId, Completed);
             RecordAudit(Operation, aetValue, ValueId, aoUpdate, Context.User.Id,
-              Format('MCP: Updated value; old %s; item "%s"', [OldText, ItemTitle]));
+              Format('MCP: Updated value; old %s; item "%s"', [OldText, ItemTitle]),
+              Context.ClientInfo, Context.SessionId, Context.DeviceId);
             Transaction.Commit;
             Committed := True;
           finally

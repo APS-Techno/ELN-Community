@@ -24,6 +24,7 @@ type
     Role: string;
     Value: TValue;
     Number: Double;
+    Tolerance: Double;
   end;
 
   TDerivedComputation = record
@@ -31,6 +32,7 @@ type
     ResultType: TValueType;
     Inputs: TArray<TDerivedResolvedInput>;
     Number: Double;
+    Tolerance: Double;
   end;
 
   TDerivedValueModel = class
@@ -47,7 +49,8 @@ type
       const Inputs: TArray<TDerivedInputRef>): TDerivedComputation;
     function Store(ResultItem: TItem; const Computation: TDerivedComputation;
       const Description: string; UserId: Integer;
-      const AuditText: string): TValue;
+      const AuditText: string; const ClientInfo: string = '';
+      const SessionId: string = ''; DeviceId: Integer = 0): TValue;
     function SubtreeItems(ResultItem: TItem): TArray<TItem>;
     function Candidates(ResultItem: TItem;
       const Role: TDerivedFormulaRole): TArray<TValue>;
@@ -57,6 +60,7 @@ type
 implementation
 
 uses
+  System.Math,
   Aurelius.Criteria.Linq,
   unit_ItemTypes,
   unit_ValueSource,
@@ -153,9 +157,10 @@ var
   Ref: TDerivedInputRef;
   Index, I, J: Integer;
   Counts: TArray<Integer>;
-  Sums: TArray<Double>;
+  Sums, Uncertainties: TArray<Double>;
   Input: TValue;
   Numbers: TArray<Double>;
+  MeanVal, SumSq, InputTolSqSum, SampleSD: Double;
   Visiting: TList<Integer>;
   Resolved: TList<TDerivedResolvedInput>;
   Entry: TDerivedResolvedInput;
@@ -209,6 +214,7 @@ begin
       Entry.Role := Ref.Role;
       Entry.Value := Input;
       Entry.Number := Input.Value;
+      Entry.Tolerance := Max(0.0, Input.Tol);
       Resolved.Add(Entry);
     end;
     for I := 0 to High(Counts) do
@@ -233,9 +239,34 @@ begin
     Visiting.Free;
   end;
   SetLength(Numbers, Length(Counts));
+  SetLength(Uncertainties, Length(Counts));
   for I := 0 to High(Counts) do
-    Numbers[I] := Sums[I] / Counts[I];
+  begin
+    MeanVal := Sums[I] / Counts[I];
+    Numbers[I] := MeanVal;
+    SumSq := 0;
+    InputTolSqSum := 0;
+    for J := 0 to High(Result.Inputs) do
+      if Result.Inputs[J].Role = Result.Formula.Roles[I].Name then
+      begin
+        SumSq := SumSq + Sqr(Result.Inputs[J].Number - MeanVal);
+        InputTolSqSum := InputTolSqSum + Sqr(Result.Inputs[J].Tolerance);
+      end;
+    if Counts[I] >= 2 then
+      SampleSD := Sqrt(SumSq / (Counts[I] - 1))
+    else
+      SampleSD := 0;
+    Uncertainties[I] := Sqrt(Sqr(SampleSD) + InputTolSqSum / Sqr(Counts[I]));
+  end;
   Result.Number := Result.Formula.Evaluate(Numbers);
+  if Assigned(Result.Formula.ComputeTolerance) then
+  begin
+    Result.Tolerance := Result.Formula.ComputeTolerance(Numbers, Uncertainties);
+    if IsNan(Result.Tolerance) or IsInfinite(Result.Tolerance) then
+      Result.Tolerance := 0;
+  end
+  else
+    Result.Tolerance := 0;
   Result.ResultType := FindType(Result.Formula.ResultTitle, Result.Formula.ResultUnits);
   if Result.ResultType = nil then
     raise EDerivedValueError.CreateFmt('The value type %s (%s) is missing',
@@ -258,7 +289,8 @@ end;
 
 function TDerivedValueModel.Store(ResultItem: TItem;
   const Computation: TDerivedComputation; const Description: string;
-  UserId: Integer; const AuditText: string): TValue;
+  UserId: Integer; const AuditText: string; const ClientInfo: string;
+  const SessionId: string; DeviceId: Integer): TValue;
 var
   Trans: IDBTransaction;
   Link: TDerivedValueInput;
@@ -274,10 +306,14 @@ begin
     Result.ValueType := Computation.ResultType;
     Result.RecType := TEST_RESULT;
     Result.Value := Computation.Number;
-    Result.Tol := 0;
+    Result.Tol := Computation.Tolerance;
     Result.Description := Description;
     Result.CreatedDate := UTCNow;
     Result.CreatedBy := UserId;
+    if Trim(ClientInfo) <> '' then
+      Result.CreatedClient := Copy(Trim(ClientInfo), 1, 200);
+    if Trim(SessionId) <> '' then
+      Result.CreatedSessionId := Copy(Trim(SessionId), 1, 64);
     ApplySource(Result, TValueSourceInfo.Derived(Computation.Formula.Id,
       Computation.Formula.Version));
     for Input in Computation.Inputs do
@@ -287,12 +323,14 @@ begin
       Link.Role := Input.Role;
       Link.InputValueId := Input.Value.Id;
       Link.InputValue := Input.Number;
+      Link.InputTolerance := Input.Tolerance;
       Result.DerivedInputs.Add(Link);
     end;
     ResultItem.Values.Add(Result);
     FManager.Update(ResultItem);
     FManager.Flush;
-    RecordAudit(FManager, aetValue, Result.Id, aoCreate, UserId, AuditText);
+    RecordAudit(FManager, aetValue, Result.Id, aoCreate, UserId, AuditText,
+      ClientInfo, SessionId, DeviceId);
     Trans.Commit;
   except
     try

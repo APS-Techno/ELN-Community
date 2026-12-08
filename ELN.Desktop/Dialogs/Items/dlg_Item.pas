@@ -6,8 +6,9 @@ interface
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, RzRadGrp,
-  RzEdit, RzLabel, RzButton, Vcl.ExtCtrls, RzPanel, Vcl.ValEdit,
-  unit_DlgConstants, unit_ItemTypes, unit_Item, Vcl.Mask, Vcl.Grids;
+  RzEdit, RzLabel, RzButton, Vcl.ExtCtrls, RzPanel, Vcl.ValEdit, Vcl.ComCtrls,
+  unit_DlgConstants, unit_ItemTypes, unit_Item, unit_ItemValuesVM, Vcl.Mask, Vcl.Grids,
+  frame_ItemValues;
 
 type
   TdlgItem = class(TForm)
@@ -20,33 +21,58 @@ type
     rgItemType: TRzRadioGroup;
     edTitle: TRzEdit;
     edComment: TRzEdit;
-    lblProperties: TRzLabel;
+    pcDetails: TPageControl;
+    tsValues: TTabSheet;
+    frmValues: TframeItemValues;
+    tsProperties: TTabSheet;
+    pnlPropButtons: TRzPanel;
     btnAddProp: TRzButton;
     btnRemoveProp: TRzButton;
     vleProps: TValueListEditor;
     procedure btnAddPropClick(Sender: TObject);
     procedure btnRemovePropClick(Sender: TObject);
+    procedure PropertiesChanged(Sender: TObject; ACol, ARow: Integer;
+      const Value: string);
   private
+    FValuesVM: TItemValuesVM;
+    FNavigateFileId: Int64;
     procedure PopulateItemTypes;
+    procedure ValuesChanged(Sender: TObject);
+    procedure ValuesGoToFile(Sender: TObject; FileId: Int64);
+    procedure UpdateTabCaptions;
   public
+    destructor Destroy; override;
   end;
 
-  function ShowItemDialog(const Mode: TDlgMode; var Item: TItem): boolean;
+  function ShowItemDialog(const Mode: TDlgMode; var Item: TItem): boolean; overload;
+  function ShowItemDialog(const Mode: TDlgMode; var Item: TItem;
+    AValueId: Integer; out NavigateFileId: Int64): boolean; overload;
 
 implementation
 
 uses
   System.Rtti,
   System.JSON,
+  unit_DataModel,
   unit_DialogHelper;
 
 {$R *.dfm}
 
 function ShowItemDialog(const Mode: TDlgMode; var Item: TItem): boolean;
 var
+  Ignored: Int64;
+begin
+  Result := ShowItemDialog(Mode, Item, 0, Ignored);
+end;
+
+function ShowItemDialog(const Mode: TDlgMode; var Item: TItem;
+  AValueId: Integer; out NavigateFileId: Int64): boolean;
+var
   ItemRef: TItem;
+  Nav: Int64;
 begin
   ItemRef := Item;
+  Nav := 0;
 
   Result := ExecuteDialog(TdlgItem,
     procedure(Dialog: TForm)
@@ -57,6 +83,9 @@ begin
     begin
       D := TdlgItem(Dialog);
       D.PopulateItemTypes;
+      D.FValuesVM := TItemValuesVM.Create(Model.Items, Model.User.Id);
+      D.FValuesVM.OnChanged := D.ValuesChanged;
+      D.frmValues.OnGoToFile := D.ValuesGoToFile;
 
       case Mode of
         dmNew: begin
@@ -64,6 +93,7 @@ begin
                  D.rgItemType.ItemIndex := 0;
                  D.edTitle.Text := '';
                  D.edComment.Text := '';
+                 D.FValuesVM.BeginNew;
                end;
         dmEdit: begin
                   D.Caption := 'Edit item';
@@ -91,7 +121,16 @@ begin
                       JSONObj.Free;
                     end;
                   end;
+                  D.FValuesVM.BeginEdit(ItemRef);
                 end;
+      end;
+
+      D.frmValues.Bind(D.FValuesVM);
+      D.UpdateTabCaptions;
+      if AValueId > 0 then
+      begin
+        D.pcDetails.ActivePage := D.tsValues;
+        D.frmValues.SelectValue(AValueId);
       end;
     end,
     procedure(Dialog: TForm)
@@ -102,6 +141,11 @@ begin
       Key: string;
     begin
       D := TdlgItem(Dialog);
+      if D.FNavigateFileId > 0 then
+      begin
+        Nav := D.FNavigateFileId;
+        Exit;
+      end;
       ItemRef.Level := TItemLevel.Item;
       ItemRef.Type_ := TItemType(Integer(D.rgItemType.Items.Objects[D.rgItemType.ItemIndex]));
       ItemRef.Title := D.edTitle.Text;
@@ -123,10 +167,18 @@ begin
       finally
         JSONObj.Free;
       end;
+      D.FValuesVM.MoveNewValuesTo(ItemRef);
     end
   );
+  Result := Result and (Nav = 0);
+  NavigateFileId := Nav;
 end;
 
+destructor TdlgItem.Destroy;
+begin
+  FValuesVM.Free;
+  inherited;
+end;
 
 procedure TdlgItem.PopulateItemTypes;
 var
@@ -138,15 +190,47 @@ begin
       rgItemType.Items.AddObject(TRttiEnumerationType.GetName(ItemType), TObject(Ord(ItemType)));
 end;
 
+procedure TdlgItem.ValuesChanged(Sender: TObject);
+begin
+  frmValues.Rebuild;
+  UpdateTabCaptions;
+end;
+
+procedure TdlgItem.ValuesGoToFile(Sender: TObject; FileId: Int64);
+begin
+  FNavigateFileId := FileId;
+  ModalResult := mrOk;
+end;
+
+procedure TdlgItem.UpdateTabCaptions;
+var
+  I, PropCount: Integer;
+begin
+  tsValues.Caption := Format('Values (%d)', [frmValues.Count]);
+  PropCount := 0;
+  for I := 0 to vleProps.Strings.Count - 1 do
+    if vleProps.Strings.Names[I] <> '' then
+      Inc(PropCount);
+  tsProperties.Caption := Format('Properties (%d)', [PropCount]);
+end;
+
+procedure TdlgItem.PropertiesChanged(Sender: TObject; ACol, ARow: Integer;
+  const Value: string);
+begin
+  UpdateTabCaptions;
+end;
+
 procedure TdlgItem.btnAddPropClick(Sender: TObject);
 begin
   vleProps.InsertRow('', '', True);
+  UpdateTabCaptions;
 end;
 
 procedure TdlgItem.btnRemovePropClick(Sender: TObject);
 begin
   if (vleProps.Strings.Count > 0) and (vleProps.Row >= 1) then
     vleProps.DeleteRow(vleProps.Row);
+  UpdateTabCaptions;
 end;
 
 end.

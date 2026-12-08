@@ -8,7 +8,8 @@ uses
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, RzCmboBx, Vcl.ComCtrls, Vcl.Mask,
   RzEdit, RzLabel, RzButton, Vcl.ExtCtrls, RzPanel, Vcl.ValEdit,
   unit_DlgConstants, unit_ItemTypes, unit_Item,
-  unit_ActionType, unit_ValueType, unit_ActionDialogVM, Vcl.Grids;
+  unit_ActionType, unit_ValueType, unit_ActionDialogVM, Vcl.Grids,
+  frame_ItemValues;
 
 type
   TdlgAction = class(TForm)
@@ -30,14 +31,7 @@ type
     btnAddEquipment: TRzButton;
     pcDetails: TPageControl;
     tsValues: TTabSheet;
-    pnlValueButtons: TRzPanel;
-    btnAddValue: TRzButton;
-    btnEditValue: TRzButton;
-    btnDeleteValue: TRzButton;
-    pnlValueSource: TRzPanel;
-    lblValueSource: TLabel;
-    btnGoToFile: TRzButton;
-    lvValues: TListView;
+    frmValues: TframeItemValues;
     tsProperties: TTabSheet;
     pnlPropButtons: TRzPanel;
     btnAddProp: TRzButton;
@@ -46,15 +40,6 @@ type
     procedure cbItemTypeChange(Sender: TObject);
     procedure cbActionTypeChange(Sender: TObject);
     procedure cbEquipmentChange(Sender: TObject);
-    procedure btnAddValueClick(Sender: TObject);
-    procedure btnEditValueClick(Sender: TObject);
-    procedure btnDeleteValueClick(Sender: TObject);
-    procedure lvValuesSelectItem(Sender: TObject; Item: TListItem;
-      Selected: Boolean);
-    procedure lvValuesDblClick(Sender: TObject);
-    procedure lvValuesKeyDown(Sender: TObject; var Key: Word;
-      Shift: TShiftState);
-    procedure btnGoToFileClick(Sender: TObject);
     procedure btnAddActionTypeClick(Sender: TObject);
     procedure btnAddEquipmentClick(Sender: TObject);
     procedure btnAddPropClick(Sender: TObject);
@@ -67,15 +52,13 @@ type
     FSyncing: Boolean;
     FNavigateFileId: Int64;
     procedure SyncControlsFromVM(Sender: TObject);
+    procedure ValuesGoToFile(Sender: TObject; FileId: Int64);
     procedure RebuildItemTypeList;
     procedure RebuildActionTypeList;
     procedure RebuildEquipmentList;
-    procedure RebuildValuesList;
-    procedure UpdateValueSource;
-    procedure UpdateTabCaptions;
-    function SelectedValue: unit_Item.TValue;
     procedure RebuildPropertiesGrid;
     procedure CollectPropertiesJSON;
+    procedure UpdateTabCaptions;
   public
     destructor Destroy; override;
   end;
@@ -84,6 +67,9 @@ type
     AllowedLevels: TItemLevels): boolean; overload;
   function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
     AllowedLevels: TItemLevels; out NavigateFileId: Int64): boolean; overload;
+  function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
+    AllowedLevels: TItemLevels; AValueId: Integer;
+    out NavigateFileId: Int64): boolean; overload;
   function ShowPrefilledActionDialog(var Item: TItem;
     AllowedLevels: TItemLevels): boolean;
   function ShowQuickActionType(AItemType: TItemType;
@@ -96,14 +82,13 @@ uses
   unit_DataModel,
   System.Rtti,
   System.JSON,
-  unit_DialogHelper,
-  unit_ValueSource,
-  dlg_Value;
+  unit_DialogHelper;
 
 {$R *.dfm}
 
 function RunActionDialog(const Mode: TDlgMode; var Item: TItem;
-  AllowedLevels: TItemLevels; APrefill: Boolean; out NavigateFileId: Int64): boolean;
+  AllowedLevels: TItemLevels; APrefill: Boolean; AValueId: Integer;
+  out NavigateFileId: Int64): boolean;
 var
   ItemRef: TItem;
   Nav: Int64;
@@ -121,6 +106,8 @@ begin
       D.FVM := TActionDialogVM.Create(
         Model.ActionTypes, Model.Equipments, Model.Items, Model.User.Id);
       D.FVM.OnChanged := D.SyncControlsFromVM;
+      D.frmValues.OnGoToFile := D.ValuesGoToFile;
+      D.frmValues.Bind(D.FVM);
 
       case Mode of
         dmNew:
@@ -147,6 +134,11 @@ begin
         D.Caption := 'Edit ' + Noun;
 
       D.SyncControlsFromVM(nil);
+      if AValueId > 0 then
+      begin
+        D.pcDetails.ActivePage := D.tsValues;
+        D.frmValues.SelectValue(AValueId);
+      end;
     end,
     procedure(Dialog: TForm)
     var
@@ -170,9 +162,17 @@ begin
 end;
 
 function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
+  AllowedLevels: TItemLevels; AValueId: Integer;
+  out NavigateFileId: Int64): boolean;
+begin
+  Result := RunActionDialog(Mode, Item, AllowedLevels, False, AValueId,
+    NavigateFileId);
+end;
+
+function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
   AllowedLevels: TItemLevels; out NavigateFileId: Int64): boolean;
 begin
-  Result := RunActionDialog(Mode, Item, AllowedLevels, False, NavigateFileId);
+  Result := RunActionDialog(Mode, Item, AllowedLevels, False, 0, NavigateFileId);
 end;
 
 function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
@@ -180,7 +180,7 @@ function ShowActionDialog(const Mode: TDlgMode; var Item: TItem;
 var
   Ignored: Int64;
 begin
-  Result := RunActionDialog(Mode, Item, AllowedLevels, False, Ignored);
+  Result := RunActionDialog(Mode, Item, AllowedLevels, False, 0, Ignored);
 end;
 
 function ShowPrefilledActionDialog(var Item: TItem;
@@ -188,7 +188,7 @@ function ShowPrefilledActionDialog(var Item: TItem;
 var
   Ignored: Int64;
 begin
-  Result := RunActionDialog(dmNew, Item, AllowedLevels, True, Ignored);
+  Result := RunActionDialog(dmNew, Item, AllowedLevels, True, 0, Ignored);
 end;
 
 destructor TdlgAction.Destroy;
@@ -231,7 +231,7 @@ begin
     edComment.Text := FVM.Description;
 
   RebuildPropertiesGrid;
-  RebuildValuesList;
+  frmValues.Rebuild;
   UpdateTabCaptions;
 
   btnSave.Enabled := FVM.CanSave;
@@ -289,86 +289,9 @@ begin
   cbEquipment.Enabled := cbEquipment.Items.Count > 0;
 end;
 
-function TdlgAction.SelectedValue: unit_Item.TValue;
+procedure TdlgAction.ValuesGoToFile(Sender: TObject; FileId: Int64);
 begin
-  if Assigned(lvValues.Selected) then
-    Result := unit_Item.TValue(lvValues.Selected.Data)
-  else
-    Result := nil;
-end;
-
-procedure TdlgAction.RebuildValuesList;
-var
-  I, PrevIndex: Integer;
-  Row: TListItem;
-begin
-  if Assigned(lvValues.Selected) then
-    PrevIndex := lvValues.Selected.Index
-  else
-    PrevIndex := -1;
-  lvValues.Items.BeginUpdate;
-  try
-    lvValues.Items.Clear;
-    if Assigned(FVM.Item) then
-      for I := 0 to High(FVM.ValueRows) do
-      begin
-        Row := lvValues.Items.Add;
-        Row.Caption := FVM.ValueRows[I].Quantity;
-        Row.SubItems.Add(FVM.ValueRows[I].Value);
-        Row.SubItems.Add(FVM.ValueRows[I].Kind);
-        Row.SubItems.Add(FVM.ValueRows[I].Note);
-        Row.Data := FVM.Item.Values[I];
-      end;
-    if (PrevIndex >= 0) and (PrevIndex < lvValues.Items.Count) then
-      lvValues.ItemIndex := PrevIndex;
-  finally
-    lvValues.Items.EndUpdate;
-  end;
-  UpdateValueSource;
-end;
-
-procedure TdlgAction.UpdateValueSource;
-var
-  Val: unit_Item.TValue;
-  Src: TValueSourceInfo;
-  FileText: string;
-begin
-  Val := SelectedValue;
-  btnEditValue.Enabled := Assigned(Val);
-  btnDeleteValue.Enabled := Assigned(Val);
-  btnGoToFile.Enabled := False;
-  if not Assigned(Val) then
-  begin
-    lblValueSource.Caption := '';
-    lblValueSource.Hint := '';
-    Exit;
-  end;
-  Src := ReadSource(Val);
-  lblValueSource.Hint := DescribeValueSource(Src, SourceFileName(Src.FileId));
-  if Src.Kind = vskReader then
-  begin
-    FileText := SourceFileName(Src.FileId);
-    if FileText = '' then
-      FileText := Format('file %d', [Src.FileId]);
-    lblValueSource.Caption := Format('Reader %s v%s, "%s", %s',
-      [Src.ReaderId, Src.ReaderVersion, Src.KeyName, FileText]);
-  end
-  else
-    lblValueSource.Caption := lblValueSource.Hint;
-  btnGoToFile.Enabled := Src.FileId > 0;
-end;
-procedure TdlgAction.btnGoToFileClick(Sender: TObject);
-var
-  Val: unit_Item.TValue;
-  Src: TValueSourceInfo;
-begin
-  Val := SelectedValue;
-  if not Assigned(Val) then Exit;
-  Src := ReadSource(Val);
-  if Src.FileId <= 0 then Exit;
-  if MessageDlg('Unsaved changes in this dialog will be discarded. Go to the file?',
-    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
-  FNavigateFileId := Src.FileId;
+  FNavigateFileId := FileId;
   ModalResult := mrOk;
 end;
 
@@ -420,7 +343,7 @@ procedure TdlgAction.UpdateTabCaptions;
 var
   I, PropCount: Integer;
 begin
-  tsValues.Caption := Format('Values (%d)', [lvValues.Items.Count]);
+  tsValues.Caption := Format('Values (%d)', [frmValues.Count]);
   PropCount := 0;
   for I := 0 to vleProps.Strings.Count - 1 do
     if vleProps.Strings.Names[I] <> '' then
@@ -446,68 +369,6 @@ begin
   if FSyncing then Exit;
   FVM.SetEquipmentIndex(cbEquipment.ItemIndex);
 end;
-
-procedure TdlgAction.lvValuesSelectItem(Sender: TObject; Item: TListItem;
-  Selected: Boolean);
-begin
-  if FSyncing then Exit;
-  UpdateValueSource;
-end;
-
-procedure TdlgAction.lvValuesDblClick(Sender: TObject);
-begin
-  if Assigned(lvValues.Selected) then
-    btnEditValueClick(Sender);
-end;
-
-procedure TdlgAction.lvValuesKeyDown(Sender: TObject; var Key: Word;
-  Shift: TShiftState);
-begin
-  if (Key = VK_DELETE) and Assigned(lvValues.Selected) then
-  begin
-    btnDeleteValueClick(Sender);
-    Key := 0;
-  end;
-end;
-
-procedure TdlgAction.btnAddValueClick(Sender: TObject);
-var
-  NewValue: unit_Item.TValue;
-begin
-  NewValue := unit_Item.TValue.Create;
-  try
-    if ShowValueDialog(dmNew, NewValue) then
-      FVM.AddValue(NewValue.ValueType, NewValue.RecType, NewValue.Value,
-        NewValue.Tol, NewValue.Description);
-  finally
-    NewValue.Free;
-  end;
-end;
-
-procedure TdlgAction.btnEditValueClick(Sender: TObject);
-var
-  Val: unit_Item.TValue;
-  Before: TValueFields;
-begin
-  Val := SelectedValue;
-  if not Assigned(Val) then Exit;
-
-  Before := TValueFields.Read(Val);
-  if ShowValueDialog(dmEdit, Val) then
-    FVM.ValueEdited(Val, Before);
-end;
-
-procedure TdlgAction.btnDeleteValueClick(Sender: TObject);
-var
-  Idx: Integer;
-begin
-  if not Assigned(lvValues.Selected) then Exit;
-  Idx := lvValues.Selected.Index;
-
-  if MessageDlg('Delete this value?', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
-    FVM.DeleteValue(Idx);
-end;
-
 
 type
   TRequiredEdits = class(TComponent)

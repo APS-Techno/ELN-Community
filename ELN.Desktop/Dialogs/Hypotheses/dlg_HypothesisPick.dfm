@@ -3,7 +3,7 @@ object dlgHypothesisPick: TdlgHypothesisPick
   Top = 0
   BorderStyle = bsDialog
   Caption = 'Attach to hypothesis'
-  ClientHeight = 360
+  ClientHeight = 394
   ClientWidth = 460
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -48,10 +48,25 @@ object dlgHypothesisPick: TdlgHypothesisPick
       'Reference (for comparison)')
     TabOrder = 1
   end
+  object lblRoleReason: TLabel
+    AlignWithMargins = True
+    Left = 3
+    Top = 317
+    Width = 454
+    Height = 30
+    Align = alBottom
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clGrayText
+    Font.Height = -12
+    Font.Name = 'Segoe UI'
+    Font.Style = []
+    ParentFont = False
+    WordWrap = True
+  end
   object pnlButtons: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 320
+    Top = 353
     Width = 454
     Height = 37
     Align = alBottom

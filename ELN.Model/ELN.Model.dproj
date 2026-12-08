@@ -139,6 +139,7 @@
         <DCCReference Include="unit_HypothesisHashSelfTest.pas"/>
         <DCCReference Include="unit_HypothesisModel.pas"/>
         <DCCReference Include="unit_SeriesTable.pas"/>
+        <DCCReference Include="unit_SeriesTaguchi.pas"/>
         <DCCReference Include="unit_SeriesExport.pas"/>
         <DCCReference Include="unit_SeriesModel.pas"/>
         <DCCReference Include="unit_HypothesisQueries.pas"/>
@@ -177,6 +178,7 @@
         <DCCReference Include="unit_FileRelocator.pas"/>
         <DCCReference Include="unit_FileLocator.pas"/>
         <DCCReference Include="..\ELN.Domain\unit_ValueType.pas"/>
+        <DCCReference Include="..\ELN.Domain\unit_ValueHistory.pas"/>
         <DCCReference Include="..\ELN.Domain\unit_ValueTypeCategories.pas"/>
         <DCCReference Include="unit_ValueTypeModel.pas"/>
         <DCCReference Include="..\ELN.Domain\unit_ReaderValueMapping.pas"/>
@@ -184,6 +186,8 @@
         <DCCReference Include="unit_ReaderValueStatistics.pas"/>
         <DCCReference Include="unit_ValueSource.pas"/>
         <DCCReference Include="unit_ValueChecks.pas"/>
+        <DCCReference Include="unit_ValueHistoryModel.pas"/>
+        <DCCReference Include="unit_ROCrateExport.pas"/>
         <DCCReference Include="unit_ValueDrift.pas"/>
         <DCCReference Include="unit_DerivedFormulas.pas"/>
         <DCCReference Include="unit_DerivedValueModel.pas"/>

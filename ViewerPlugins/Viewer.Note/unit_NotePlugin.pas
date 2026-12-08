@@ -10,12 +10,14 @@ uses
 
 type
 
-  TELNNoteViewerPlugin = class(TELNBaseViewerPlugin)
+  TELNNoteViewerPlugin = class(TELNBaseViewerPlugin, IReaderIdentity)
   protected
     function CreateViewerFrame: TFrame; override;
     function GetParams: TPluginParams; override;
   public
     procedure DisplayText(const Caption, Text: string); override;
+    function GetReaderId: string;
+    function GetReaderVersion: string;
   end;
 
   procedure Register;
@@ -43,6 +45,16 @@ end;
 function TELNNoteViewerPlugin.CreateViewerFrame: TFrame;
 begin
   Result := TfrmNoteViewer.Create(nil);
+end;
+
+function TELNNoteViewerPlugin.GetReaderId: string;
+begin
+  Result := 'aps.note';
+end;
+
+function TELNNoteViewerPlugin.GetReaderVersion: string;
+begin
+  Result := '1';
 end;
 
 function TELNNoteViewerPlugin.GetParams: TPluginParams;

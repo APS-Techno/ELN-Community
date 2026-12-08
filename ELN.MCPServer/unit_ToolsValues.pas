@@ -126,6 +126,7 @@ begin
         ResArr.AddElement(Obj);
       end;
       Obj.AddPair('id', TJSONNumber.Create(V.Id));
+      Obj.AddPair('url', MakeElnValueUrl(V.Id));
 
       VT := V.ValueType;
       if Assigned(VT) then
@@ -148,6 +149,10 @@ begin
       Obj.AddPair('tolerance', ExactNum(V.Tol));
       Obj.AddPair('description', V.Description);
       Obj.AddPair('source', ValueSourceJSON(V));
+      if V.CreatedClient.HasValue and (V.CreatedClient.Value <> '') then
+        Obj.AddPair('created_client', V.CreatedClient.Value);
+      if V.CreatedSessionId.HasValue and (V.CreatedSessionId.Value <> '') then
+        Obj.AddPair('created_session_id', V.CreatedSessionId.Value);
     end;
   except
     CondArr.Free;
@@ -422,6 +427,7 @@ begin
             Obj := TJSONObject.Create;
             Arr.AddElement(Obj);
             Obj.AddPair('value_id', TJSONNumber.Create(V.Id));
+            Obj.AddPair('url', MakeElnValueUrl(V.Id));
             Obj.AddPair('item_id', TJSONNumber.Create(Item.Id));
             Obj.AddPair('item_title', Item.Title);
             Obj.AddPair('project_id', TJSONNumber.Create(Item.ProjectID));
@@ -447,6 +453,10 @@ begin
             Obj.AddPair('rec_type', RecTypeToStr(V.RecType));
             Obj.AddPair('created_date', DateToISO(V.CreatedDate));
             Obj.AddPair('source', ValueSourceJSON(V));
+            if V.CreatedClient.HasValue and (V.CreatedClient.Value <> '') then
+              Obj.AddPair('created_client', V.CreatedClient.Value);
+            if V.CreatedSessionId.HasValue and (V.CreatedSessionId.Value <> '') then
+              Obj.AddPair('created_session_id', V.CreatedSessionId.Value);
             RowItems.Add(TPair<TJSONObject, Integer>.Create(Obj, Item.Id));
             if not ItemIds.Contains(Item.Id) then
               ItemIds.Add(Item.Id);
@@ -532,6 +542,8 @@ begin
         Obj.AddPair('description', VT.Description);
         Obj.AddPair('range_min', NullableNumJSON(VT.RangeMin));
         Obj.AddPair('range_max', NullableNumJSON(VT.RangeMax));
+        if VT.ToleranceFactor.HasValue then
+          Obj.AddPair('tolerance_factor', TJSONNumber.Create(VT.ToleranceFactor.Value));
         Arr.AddElement(Obj);
       end;
     finally
@@ -838,7 +850,9 @@ begin
     'conditions (inputs) and test results (outputs). Each value includes ' +
     'its type symbol, title, units, tolerance, description and source ' +
     '(kind Reader, Manual or Unknown, with file_id, reader_id, ' +
-    'reader_version, key_name and note when recorded).',
+    'reader_version, key_name and note when recorded). Each stored value ' +
+    'includes a url field - an eln://value/N link that opens the value in ' +
+    'the desktop ELN client when clicked in a markdown-rendering chat client.',
     MakeGetValuesSchema, HandleGetValues, tscProjectScoped, taRead);
 
   Registry.Register('query_values',
@@ -846,7 +860,9 @@ begin
     'value type (title or symbol), record type (EXP_CONDITION or ' +
     'TEST_RESULT), and date range. Returns value details with item and ' +
     'project context and the value source. truncated is true when more ' +
-    'rows matched than limit.',
+    'rows matched than limit. Each stored value includes a url field - an ' +
+    'eln://value/N link that opens the value in the desktop ELN client when ' +
+    'clicked in a markdown-rendering chat client.',
     MakeQueryValuesSchema, HandleQueryValues, tscProjectScoped, taRead);
 
   Registry.Register('list_value_types',

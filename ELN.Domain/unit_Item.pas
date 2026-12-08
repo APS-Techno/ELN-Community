@@ -224,6 +224,10 @@ type
     [Description('User ID who last modified the file')]
     FModifiedBy: Nullable<Integer>;
 
+    [Column('SourceFileId', [])]
+    [Description('Optional upstream source file ID for derived/fit files')]
+    FSourceFileId: Nullable<Int64>;
+
     [Association([TAssociationProp.Lazy, TAssociationProp.Required], [])]
     [JoinColumn('TypeID', [TColumnProp.Required], 'Id')]
     [Description('File type defining the extension and icon from the FileTypes reference table')]
@@ -250,6 +254,7 @@ type
     property ModifiedDate: Nullable<TDateTime> read FModifiedDate write FModifiedDate;
     property CreatedBy: Nullable<Integer> read FCreatedBy write FCreatedBy;
     property ModifiedBy: Nullable<Integer> read FModifiedBy write FModifiedBy;
+    property SourceFileId: Nullable<Int64> read FSourceFileId write FSourceFileId;
     property FileType: TFileType read GetFileType write SetFileType;
     property Item: TItem read GetItem write SetItem;
     property Version: Integer read FVersion write FVersion;
@@ -355,6 +360,12 @@ type
     [Column('FormulaVersion', [])]
     FFormulaVersion: Nullable<Integer>;
 
+    [Column('CreatedClient', [], 200)]
+    FCreatedClient: Nullable<string>;
+
+    [Column('CreatedSessionId', [], 64)]
+    FCreatedSessionId: Nullable<string>;
+
     [ManyValuedAssociation([TAssociationProp.Lazy], CascadeTypeAllRemoveOrphan, 'FResultValue')]
     FDerivedInputs: Proxy<TDerivedValueInputs>;
 
@@ -388,6 +399,8 @@ type
     property ConversionFactor: Nullable<Double> read FConversionFactor write FConversionFactor;
     property FormulaId: Nullable<string> read FFormulaId write FFormulaId;
     property FormulaVersion: Nullable<Integer> read FFormulaVersion write FFormulaVersion;
+    property CreatedClient: Nullable<string> read FCreatedClient write FCreatedClient;
+    property CreatedSessionId: Nullable<string> read FCreatedSessionId write FCreatedSessionId;
     property DerivedInputs: TDerivedValueInputs read GetDerivedInputs;
     function EffectiveSourceKind: TValueSourceKind;
   end;
@@ -415,6 +428,9 @@ type
     [Column('InputValue', [TColumnProp.Required])]
     FInputValue: Double;
 
+    [Column('InputTolerance', [])]
+    FInputTolerance: Nullable<Double>;
+
     function GetResultValue: TValue;
     procedure SetResultValue(const Value: TValue);
   public
@@ -423,6 +439,7 @@ type
     property Role: string read FRole write FRole;
     property InputValueId: Integer read FInputValueId write FInputValueId;
     property InputValue: Double read FInputValue write FInputValue;
+    property InputTolerance: Nullable<Double> read FInputTolerance write FInputTolerance;
   end;
 
 implementation

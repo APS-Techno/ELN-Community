@@ -78,6 +78,8 @@ type
     procedure SetTreeColors(const Value: string);
     function GetGoToItemHistory: string;
     procedure SetGoToItemHistory(const Value: string);
+    function GetGoToValueHistory: string;
+    procedure SetGoToValueHistory(const Value: string);
     function GetPreviewScope: TPreviewScope;
     procedure SetPreviewScope(const Value: TPreviewScope);
   protected
@@ -102,6 +104,7 @@ type
     property TreeTint: Integer read GetTreeTint write SetTreeTint;
     property TreeColors: string read GetTreeColors write SetTreeColors;
     property GoToItemHistory: string read GetGoToItemHistory write SetGoToItemHistory;
+    property GoToValueHistory: string read GetGoToValueHistory write SetGoToValueHistory;
     property PreviewScope: TPreviewScope read GetPreviewScope write SetPreviewScope;
     procedure SaveUIValue(const Section, Key: string; Value: Integer);
     function LoadUIValue(const Section, Key: string; Default: Integer): Integer;
@@ -407,6 +410,16 @@ end;
 procedure TNotebookSettings.SetGoToItemHistory(const Value: string);
 begin
   FWorker.UpdateValue('GoToItemHistory', Value);
+end;
+
+function TNotebookSettings.GetGoToValueHistory: string;
+begin
+  Result := FWorker.ReadValue('GoToValueHistory', '');
+end;
+
+procedure TNotebookSettings.SetGoToValueHistory(const Value: string);
+begin
+  FWorker.UpdateValue('GoToValueHistory', Value);
 end;
 
 function TNotebookSettings.GetPreviewScope: TPreviewScope;

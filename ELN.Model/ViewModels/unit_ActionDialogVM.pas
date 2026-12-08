@@ -5,31 +5,17 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
   unit_ItemTypes, unit_Item, unit_ActionType, unit_Equipment, unit_EquipmentType,
-  unit_ValueType, unit_ActionTypeModel, unit_EquipmentModel, unit_ItemModel;
+  unit_ValueType, unit_ActionTypeModel, unit_EquipmentModel, unit_ItemModel,
+  unit_ItemValuesVM;
 
 type
-  TValueFields = record
-    TypeId: Integer;
-    RecType: TRecType;
-    Value: Double;
-    Tol: Double;
-    Description: string;
-    class function Read(V: TValue): TValueFields; static;
-    function SameAs(const Other: TValueFields): Boolean;
-  end;
-  TValueRow = record
-    Quantity: string;
-    Value: string;
-    Kind: string;
-    Note: string;
-  end;
+  TValueFields = unit_ItemValuesVM.TValueFields;
+  TValueRow = unit_ItemValuesVM.TValueRow;
 
-  TActionDialogVM = class
+  TActionDialogVM = class(TItemValuesVM)
   private
     FActionTypeModel: TActionTypeModel;
     FEquipmentModel: TEquipmentModel;
-    FItemModel: TItemModel;
-    FUserId: Integer;
 
     FAllowedLevels: TItemLevels;
     FLevel: TItemLevel;
@@ -47,21 +33,9 @@ type
     FDescription: string;
     FProperties: string;
 
-    FItem: TItem;
-    FOwnItem: Boolean;
-    FIsEditMode: Boolean;
-    FValuesDisplay: TArray<string>;
-    FValueRows: TArray<TValueRow>;
-
-    FOnChanged: TNotifyEvent;
-
     procedure FilterItemTypes;
     procedure FilterActionTypes;
     procedure FilterEquipments;
-    procedure DoChanged;
-    procedure RefreshValuesDisplay;
-    function BuildValueRow(Val: TValue): TValueRow;
-    function FormatValueLine(Val: TValue): string;
   public
     constructor Create(
       AActionTypeModel: TActionTypeModel;
@@ -79,11 +53,6 @@ type
     procedure SetActionTypeIndex(Index: Integer);
 
     procedure SetEquipmentIndex(Index: Integer);
-
-    procedure AddValue(AValueType: TValueType; ARecType: TRecType;
-      AValue, ATol: Double; const ADesc: string);
-    procedure DeleteValue(Index: Integer);
-    procedure ValueEdited(Value: TValue; const Before: TValueFields);
 
     procedure AddActionType(const ATitle: string; AKind: TActionKind);
     procedure AddEquipment(const AModel, AManufacturer, ALocation: string);
@@ -110,40 +79,9 @@ type
     property Title: string read FTitle write FTitle;
     property Description: string read FDescription write FDescription;
     property Properties: string read FProperties write FProperties;
-    property IsEditMode: Boolean read FIsEditMode;
-    property ValuesDisplay: TArray<string> read FValuesDisplay;
-    property ValueRows: TArray<TValueRow> read FValueRows;
-    property Item: TItem read FItem;
-
-    property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;
   end;
 
 implementation
-
-uses
-  unit_ValueTypeModel,
-  unit_ValueSource,
-  unit_TimeHelper;
-
-class function TValueFields.Read(V: TValue): TValueFields;
-begin
-  if Assigned(V.ValueType) then
-    Result.TypeId := V.ValueType.Id
-  else
-    Result.TypeId := 0;
-  Result.RecType := V.RecType;
-  Result.Value := V.Value;
-  Result.Tol := V.Tol;
-  Result.Description := V.Description;
-end;
-
-function TValueFields.SameAs(const Other: TValueFields): Boolean;
-begin
-  Result := (TypeId = Other.TypeId) and (RecType = Other.RecType) and
-    (Value = Other.Value) and (Tol = Other.Tol) and
-    (Description = Other.Description);
-end;
-
 
 constructor TActionDialogVM.Create(
   AActionTypeModel: TActionTypeModel;
@@ -151,11 +89,9 @@ constructor TActionDialogVM.Create(
   AItemModel: TItemModel;
   AUserId: Integer);
 begin
-  inherited Create;
+  inherited Create(AItemModel, AUserId);
   FActionTypeModel := AActionTypeModel;
   FEquipmentModel := AEquipmentModel;
-  FItemModel := AItemModel;
-  FUserId := AUserId;
   FActionTypes := TActionTypes.Create;
   FEquipments := TEquipments.Create;
   FSelectedItemTypeIndex := -1;
@@ -165,19 +101,10 @@ end;
 
 destructor TActionDialogVM.Destroy;
 begin
-  if FOwnItem then
-    FreeAndNil(FItem);
   FreeAndNil(FActionTypes);
   FreeAndNil(FEquipments);
   inherited;
 end;
-
-procedure TActionDialogVM.DoChanged;
-begin
-  if Assigned(FOnChanged) then
-    FOnChanged(Self);
-end;
-
 
 procedure TActionDialogVM.FilterItemTypes;
 var
@@ -255,10 +182,8 @@ end;
 
 procedure TActionDialogVM.LoadForNew(AllowedLevels: TItemLevels);
 begin
-  FIsEditMode := False;
+  BeginNew;
   FAllowedLevels := AllowedLevels;
-  FItem := TItem.Create;
-  FOwnItem := True;
   FTitle := '';
   FDescription := '';
   FProperties := '';
@@ -307,9 +232,8 @@ procedure TActionDialogVM.LoadForEdit(Item: TItem; AllowedLevels: TItemLevels);
 var
   I: Integer;
 begin
-  FIsEditMode := True;
+  BeginEdit(Item);
   FAllowedLevels := AllowedLevels;
-  FItem := Item;
   FLevel := Item.Level;
   FTitle := Item.Title;
   FDescription := Item.Description;
@@ -347,7 +271,6 @@ begin
         Break;
       end;
 
-  RefreshValuesDisplay;
   DoChanged;
 end;
 
@@ -402,64 +325,6 @@ begin
 end;
 
 
-procedure TActionDialogVM.AddValue(AValueType: TValueType; ARecType: TRecType;
-  AValue, ATol: Double; const ADesc: string);
-var
-  V: TValue;
-begin
-  if not Assigned(FItem) then Exit;
-
-  if FIsEditMode then
-    FItemModel.AddValue(AValueType, ARecType, AValue, FUserId, FItem, ATol,
-      ADesc, TValueSourceInfo.Manual)
-  else
-  begin
-    V := TValue.Create;
-    V.ValueType := AValueType;
-    V.RecType := ARecType;
-    V.Value := AValue;
-    V.Tol := ATol;
-    V.Description := ADesc;
-    V.Item := FItem;
-    ApplySource(V, TValueSourceInfo.Manual);
-    FItem.Values.Add(V);
-  end;
-
-  RefreshValuesDisplay;
-  DoChanged;
-end;
-
-procedure TActionDialogVM.DeleteValue(Index: Integer);
-begin
-  if not Assigned(FItem) then Exit;
-  if (Index < 0) or (Index >= FItem.Values.Count) then Exit;
-
-  if FIsEditMode then
-    FItemModel.RemoveValue(FItem.Values[Index], FItem, FUserId)
-  else
-    FItem.Values.Delete(Index);
-
-  RefreshValuesDisplay;
-  DoChanged;
-end;
-procedure TActionDialogVM.ValueEdited(Value: TValue; const Before: TValueFields);
-begin
-  if not Assigned(FItem) then Exit;
-  if FIsEditMode then
-  begin
-    if not Before.SameAs(TValueFields.Read(Value)) then
-    begin
-      Value.ModifiedDate := UTCNow;
-      Value.ModifiedBy := FUserId;
-    end;
-    if not FItemModel.UpdateItem(FItem, FUserId) then Exit;
-  end;
-  RefreshValuesDisplay;
-  DoChanged;
-end;
-
-
-
 procedure TActionDialogVM.AddActionType(const ATitle: string; AKind: TActionKind);
 var
   SelItemType: TItemType;
@@ -508,8 +373,6 @@ end;
 
 
 procedure TActionDialogVM.ApplyTo(Item: TItem);
-var
-  Value: TValue;
 begin
   Item.Level := FLevel;
 
@@ -531,13 +394,7 @@ begin
 
   Item.Properties := FProperties;
 
-  if not FIsEditMode and Assigned(FItem) then
-    while FItem.Values.Count > 0 do
-    begin
-      Value := FItem.Values.Extract(FItem.Values[0]);
-      Value.Item := Item;
-      Item.Values.Add(Value);
-    end;
+  MoveNewValuesTo(Item);
 end;
 
 
@@ -584,49 +441,5 @@ function TActionDialogVM.ShowLevelSelector: Boolean;
 begin
   Result := True;
 end;
-
-
-function TActionDialogVM.BuildValueRow(Val: TValue): TValueRow;
-begin
-  Result.Quantity := Val.ValueType.Symbol;
-  Result.Value := FormatSIValue(Val.Value, Val.ValueType.Units);
-  case Val.RecType of
-    EXP_CONDITION: Result.Kind := 'Condition';
-    TEST_RESULT:   Result.Kind := 'Result';
-  else
-    Result.Kind := '';
-  end;
-  Result.Note := Val.Description;
-end;
-
-function TActionDialogVM.FormatValueLine(Val: TValue): string;
-var
-  Row: TValueRow;
-begin
-  Row := BuildValueRow(Val);
-  Result := Row.Quantity + ' = ' + Row.Value + ' [' + Row.Kind + ']';
-  if Row.Note <> '' then
-    Result := Result + '  '#$2014' ' + Row.Note;
-end;
-
-procedure TActionDialogVM.RefreshValuesDisplay;
-var
-  I: Integer;
-begin
-  if not Assigned(FItem) then
-  begin
-    SetLength(FValuesDisplay, 0);
-    SetLength(FValueRows, 0);
-    Exit;
-  end;
-  SetLength(FValuesDisplay, FItem.Values.Count);
-  SetLength(FValueRows, FItem.Values.Count);
-  for I := 0 to FItem.Values.Count - 1 do
-  begin
-    FValuesDisplay[I] := FormatValueLine(FItem.Values[I]);
-    FValueRows[I] := BuildValueRow(FItem.Values[I]);
-  end;
-end;
-
 
 end.

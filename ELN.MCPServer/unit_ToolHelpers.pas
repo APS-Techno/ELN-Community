@@ -15,6 +15,7 @@ const
   MAX_DESC_LEN  = 255;
 
 function MakeElnItemUrl(Item: TItem): string;
+function MakeElnValueUrl(AValueId: Integer): string;
 
 function ValueSourceJSON(Value: TValue): TJSONObject;
 function NullableNumJSON(const Value: Nullable<Double>): TJSONValue;
@@ -75,6 +76,11 @@ begin
     Result := 'eln://item/' + IntToStr(Item.Id);
 end;
 
+function MakeElnValueUrl(AValueId: Integer): string;
+begin
+  Result := 'eln://value/' + IntToStr(AValueId);
+end;
+
 function ValueSourceJSON(Value: TValue): TJSONObject;
 var
   Source: TValueSourceInfo;
@@ -112,6 +118,8 @@ begin
       Entry.AddPair('role', Link.Role);
       Entry.AddPair('value_id', TJSONNumber.Create(Link.InputValueId));
       Entry.AddPair('used_value', TJSONNumber.Create(Link.InputValue));
+      if Link.InputTolerance.HasValue then
+        Entry.AddPair('used_tolerance', SmartNum(Link.InputTolerance.Value));
     end;
   end;
 end;
@@ -376,6 +384,7 @@ begin
   Result := TJSONObject.Create;
   try
     Result.AddPair('id', TJSONNumber.Create(Val.Id));
+    Result.AddPair('url', MakeElnValueUrl(Val.Id));
     Result.AddPair('item_id', TJSONNumber.Create(Val.Item.Id));
     Result.AddPair('value', SmartNum(Val.Value));
     Result.AddPair('tolerance', SmartNum(Val.Tol));
@@ -385,6 +394,10 @@ begin
       Result.AddPair('units', Val.ValueType.Units);
     end;
     Result.AddPair('source', ValueSourceJSON(Val));
+    if Val.CreatedClient.HasValue and (Val.CreatedClient.Value <> '') then
+      Result.AddPair('created_client', Val.CreatedClient.Value);
+    if Val.CreatedSessionId.HasValue and (Val.CreatedSessionId.Value <> '') then
+      Result.AddPair('created_session_id', Val.CreatedSessionId.Value);
     if Issues <> [] then
       Result.AddPair('confirmed_issues', IssueCodesJSON(Issues));
   except

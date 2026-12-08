@@ -88,7 +88,7 @@ uses
 
 const
   LOCAL_FORMAT_KEY = 'COMMUNITY_FORMAT_VERSION';
-  LOCAL_FORMAT_VERSION = '6';
+  LOCAL_FORMAT_VERSION = '7';
   LOCAL_STORAGE_KEY = 'COMMUNITY_ATTACHMENT_DIR';
 
 function IsAbsoluteDirectory(const Path: string): Boolean;
@@ -99,7 +99,8 @@ end;
 
 function IsUpgradableFormat(const Stored: string): Boolean;
 begin
-  Result := (Stored = '2') or (Stored = '3') or (Stored = '4') or (Stored = '5');
+  Result := (Stored = '2') or (Stored = '3') or (Stored = '4') or
+    (Stored = '5') or (Stored = '6');
 end;
 
 class function TLocalNotebook.CheckedDatabasePath(const DatabasePath: string): string;
@@ -438,6 +439,30 @@ begin
     'FROM SeriesFactors F, SeriesFixedConditions X, SeriesSlots L, ' +
     'SeriesSlotLevels V WHERE 1 = 0');
   Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand('SELECT SourceKind, SourceFileId, ReaderId, ' +
+    'ReaderVersion, KeyName, SourceNote, ReaderUnits, ConversionFactor, ' +
+    'CreatedClient, CreatedSessionId FROM DataValues WHERE 1 = 0');
+  Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand('SELECT SourceFileId FROM Files WHERE 1 = 0');
+  Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand('SELECT ToleranceFactor FROM ValueTypes WHERE 1 = 0');
+  Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand(
+    'SELECT InputTolerance FROM DerivedValueInputs WHERE 1 = 0');
+  Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand(
+    'SELECT ClientInfo, SessionId, DeviceId FROM AuditLog WHERE 1 = 0');
+  Statement.ExecuteQuery;
+  Statement := FConnection.CreateStatement;
+  Statement.SetSQLCommand('SELECT ValueId, ItemId, RevisionNo, Operation, ' +
+    'ChangedDate, OldTypeId, OldValue, OldTolerance, OldSnapshotJson ' +
+    'FROM DataValueHistory WHERE 1 = 0');
+  Statement.ExecuteQuery;
 end;
 
 function TLocalNotebook.HasCurrentSchema: Boolean;
@@ -471,8 +496,8 @@ begin
       not (IsUpgradableFormat(FormatSetting.SettingValue) or
       ((FormatSetting.SettingValue = LOCAL_FORMAT_VERSION) and
       not Notebook.HasCurrentSchema)) then
-      raise ELocalNotebookError.Create('Only format 2, 3, 4 or 5 notebooks, or an ' +
-        'incomplete format 6 notebook, can be upgraded');
+      raise ELocalNotebookError.Create('Only format 2, 3, 4, 5 or 6 notebooks, ' +
+        'or an incomplete format 7 notebook, can be upgraded');
     OldFormat := FormatSetting.SettingValue;
   finally
     Notebook.Free;

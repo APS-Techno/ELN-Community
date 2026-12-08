@@ -493,8 +493,8 @@ begin
     'get_project_stats', 'list_folders', 'list_items', 'list_series']) then
     Exit(Format('{"project_id":%d}', [FP]));
   if MatchStr(Tool, ['get_comments', 'get_item', 'get_item_links',
-    'get_item_tags', 'get_protocols', 'get_signatures', 'get_values',
-    'list_files', 'check_value_drift']) then
+    'get_item_tags', 'get_protocols', 'get_signatures', 'get_value_history',
+    'get_values', 'list_files', 'check_value_drift', 'export_provenance']) then
     Exit(Format('{"item_id":%d}', [FItem]));
   if MatchStr(Tool, ['extract_file_data', 'extract_file_key_values']) then
     Exit(Format('{"file_id":%d}', [FJsonFile]));

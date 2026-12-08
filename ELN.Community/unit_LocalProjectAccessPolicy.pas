@@ -70,6 +70,7 @@ type
       AGate: THypothesisGate; out AReason: string): Boolean; override;
     function PolicyInvalid: Boolean; override;
     function PolicyError: string; override;
+    function SelfReview: Boolean; override;
   end;
 
 constructor TLocalProjectAccessPolicy.Create(APrincipalId: Integer);
@@ -293,6 +294,11 @@ begin
     (AAuthorId = FPrincipalId) and FAccess.CanWrite(FManager, FUser, AProjectId);
   if not Result then
     AReason := 'Only the active local scientist can review their own hypothesis in an active owned project.';
+end;
+
+function TLocalGateEligibility.SelfReview: Boolean;
+begin
+  Result := True;
 end;
 
 function TLocalGateEligibility.PolicyInvalid: Boolean;

@@ -3,8 +3,9 @@ unit test_SeriesDialogs;
 interface
 
 uses
-  System.SysUtils, System.UITypes, Vcl.Forms, DUnitX.TestFramework, unit_LocalNotebook,
-  unit_ValueType, unit_SeriesTable;
+  System.SysUtils, System.Classes, System.UITypes, Vcl.Forms, DUnitX.TestFramework,
+  unit_LocalNotebook,
+  unit_ValueType, unit_SeriesTable, unit_SeriesTaguchi;
 
 type
   [TestFixture]
@@ -24,7 +25,9 @@ type
     procedure FireNested(Sender: TObject);
     procedure Drive(const AExercise: TProc<TForm>; const ARun: TProc);
     procedure DriveNested(const AOpen: TProc; const AExercise: TProc<TForm>);
-    procedure AddFactorThroughDialog(ADialog: TForm; AType: TValueType);
+    procedure AddFactorThroughDialog(ADialog: TForm; AType: TValueType;
+      const ALevels: string = '');
+    function MessageText(AForm: TForm): string;
   public
     [Setup] procedure Setup;
     [TearDown] procedure TearDown;
@@ -38,12 +41,14 @@ type
     [Test] procedure FixedAddOpensFixedEntryAndFillsFixedList;
     [Test] procedure DoubleClickEditsTheClickedList;
     [Test] procedure SecondFactorLabelSitsAboveItsLevels;
+    [Test] procedure EntryDialogFactorValidatesAndReturnsLevels;
+    [Test] procedure PlanDialogAllowsFourFactorsAndDefaultsToTaguchiL9;
   end;
 
 implementation
 
 uses
-  System.IOUtils, Vcl.ExtCtrls, Aurelius.Types.Nullable,
+  System.IOUtils, Vcl.ExtCtrls, Vcl.StdCtrls, Aurelius.Types.Nullable,
   unit_Project, unit_ProjectModel,
   dlg_SeriesPlan, dlg_SeriesPlanEntry, unit_SeriesPlanInput;
 
@@ -202,6 +207,7 @@ var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
   Accepted: Boolean;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([FPower]);
   P.Factors[0].RangeMin := 50.0;
@@ -211,6 +217,7 @@ begin
   Purpose := 'Calibrate';
   Levels := '100; 200';
   Accepted := False;
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
@@ -238,7 +245,7 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
-        Purpose, P, Levels, False);
+        Purpose, P, Levels, Design, False);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual('Ti rate v2', Title);
@@ -256,12 +263,14 @@ var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
   Accepted: Boolean;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([FPower]);
   Title := 'Ti rate';
   Purpose := '';
   Levels := '100';
   Accepted := False;
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
@@ -295,7 +304,7 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
-        Purpose, P, Levels, True);
+        Purpose, P, Levels, Design, True);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual('', Levels, 'a series with points returns no initial levels');
@@ -308,19 +317,21 @@ var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
   Accepted: Boolean;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([FPower, FPressure]);
   Title := 'Grid';
   Purpose := '';
   Levels := '';
   Accepted := False;
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
       D: TdlgSeriesPlan;
     begin
       D := F as TdlgSeriesPlan;
-      Assert.IsFalse(D.btnFactorAdd.Enabled, 'two factors is the limit');
+      Assert.IsTrue(D.btnFactorAdd.Enabled, 'a third factor can be added');
       Assert.IsTrue(D.edLevelsA.Visible);
       Assert.IsTrue(D.edLevelsB.Visible);
       Assert.AreEqual('Levels of Sx Power, W', D.lblLevelsA.Caption);
@@ -332,19 +343,22 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
-        Purpose, P, Levels, False);
+        Purpose, P, Levels, Design, False);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual('100; 200|1; 2', Levels);
+  Assert.IsTrue(Design = spdGrid, 'two factors keep the full grid');
 end;
 
 procedure TSeriesDialogTests.EntryDialogReturnsFactorRangeAndSkipsUsedTypes;
 var
   Factor: TSeriesFactorSpec;
   Accepted: Boolean;
+  Levels: string;
 begin
   Factor := Default(TSeriesFactorSpec);
   Accepted := False;
+  Levels := '';
   Drive(
     procedure(F: TForm)
     var
@@ -365,13 +379,14 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlanEntry.ExecuteFactor(FNotebook.Manager,
-        [FArFlow.Id], False, Factor);
+        [FArFlow.Id], False, Factor, Levels);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual(FPower.Id, Factor.ValueTypeId);
   Assert.IsTrue(Factor.RangeMin.HasValue);
   Assert.AreEqual(1.5, Factor.RangeMin.Value, 1e-12);
   Assert.IsFalse(Factor.RangeMax.HasValue);
+  Assert.AreEqual('', Levels);
 end;
 
 procedure TSeriesDialogTests.EntryDialogReturnsFixedValueAndTolerance;
@@ -482,12 +497,14 @@ var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
   Accepted: Boolean;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([FPower]);
   Title := 'Fixed add';
   Purpose := '';
   Levels := '';
   Accepted := False;
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
@@ -517,7 +534,7 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
-        Purpose, P, Levels, False);
+        Purpose, P, Levels, Design, False);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual(1, Integer(Length(P.Factors)));
@@ -532,12 +549,14 @@ var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
   Accepted: Boolean;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([FPower]);
   Title := 'Double click';
   Purpose := '';
   Levels := '';
   Accepted := False;
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
@@ -579,7 +598,7 @@ begin
     procedure
     begin
       Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
-        Purpose, P, Levels, False);
+        Purpose, P, Levels, Design, False);
     end);
   Assert.IsTrue(Accepted);
   Assert.AreEqual(FPower.Id, P.Factors[0].ValueTypeId, 'factor untouched');
@@ -587,7 +606,8 @@ begin
   Assert.AreEqual(FPressure.Id, P.Responses[0].ValueTypeId);
 end;
 
-procedure TSeriesDialogTests.AddFactorThroughDialog(ADialog: TForm; AType: TValueType);
+procedure TSeriesDialogTests.AddFactorThroughDialog(ADialog: TForm; AType: TValueType;
+  const ALevels: string);
 var
   D: TdlgSeriesPlan;
 begin
@@ -603,19 +623,32 @@ begin
     begin
       Entry := E as TdlgSeriesPlanEntry;
       Entry.lbType.ItemIndex := Entry.lbType.Items.IndexOf(Shown(AType));
+      Entry.edLevels.Text := ALevels;
       Entry.btnOKClick(Entry.btnOK);
     end);
+end;
+
+function TSeriesDialogTests.MessageText(AForm: TForm): string;
+var
+  Text: TComponent;
+begin
+  Assert.AreEqual('TMessageForm', AForm.ClassName, 'a warning is shown');
+  Text := AForm.FindComponent('Message');
+  Assert.IsTrue(Text is TLabel, 'the warning has a message label');
+  Result := TLabel(Text).Caption;
 end;
 
 procedure TSeriesDialogTests.SecondFactorLabelSitsAboveItsLevels;
 var
   Title, Purpose, Levels: string;
   P: TSeriesPlan;
+  Design: TSeriesPointDesign;
 begin
   P := Plan([]);
   Title := 'Second factor';
   Purpose := '';
   Levels := '';
+  Design := spdGrid;
   Drive(
     procedure(F: TForm)
     var
@@ -634,8 +667,117 @@ begin
     procedure
     begin
       TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title, Purpose, P,
-        Levels, False);
+        Levels, Design, False);
     end);
+end;
+
+procedure TSeriesDialogTests.EntryDialogFactorValidatesAndReturnsLevels;
+var
+  Factor: TSeriesFactorSpec;
+  Levels: string;
+  Accepted: Boolean;
+  Warning: string;
+begin
+  Factor := Default(TSeriesFactorSpec);
+  Levels := '';
+  Accepted := False;
+  Warning := '';
+  Drive(
+    procedure(F: TForm)
+    var
+      D: TdlgSeriesPlanEntry;
+    begin
+      D := F as TdlgSeriesPlanEntry;
+      Assert.IsTrue(D.edLevels.Visible, 'a factor takes levels');
+      D.lbType.ItemIndex := D.lbType.Items.IndexOf(Shown(FPower));
+      D.edFirst.Text := '50';
+      D.edSecond.Text := '250';
+      D.edLevels.Text := '100; 300';
+      DriveNested(
+        procedure
+        begin
+          D.btnOKClick(D.btnOK);
+        end,
+        procedure(M: TForm)
+        begin
+          Warning := MessageText(M);
+          M.ModalResult := mrOk;
+        end);
+      Assert.IsTrue(D.ModalResult = mrNone, 'a level outside the range is refused');
+      D.edLevels.Text := '100; 200';
+      D.btnOKClick(D.btnOK);
+    end,
+    procedure
+    begin
+      Accepted := TdlgSeriesPlanEntry.ExecuteFactor(FNotebook.Manager, [], False,
+        Factor, Levels);
+    end);
+  Assert.AreEqual('The level 300 is outside the range.', Warning);
+  Assert.IsTrue(Accepted);
+  Assert.AreEqual('100; 200', Levels);
+  Assert.AreEqual(250.0, Factor.RangeMax.Value, 0.0);
+end;
+
+procedure TSeriesDialogTests.PlanDialogAllowsFourFactorsAndDefaultsToTaguchiL9;
+var
+  Title, Purpose, Levels: string;
+  P: TSeriesPlan;
+  Design: TSeriesPointDesign;
+  Accepted: Boolean;
+  Extra: TArray<TValueType>;
+begin
+  P := Default(TSeriesPlan);
+  P.Responses := [Response(FThickness.Id)];
+  Title := 'Screening';
+  Purpose := '';
+  Levels := '';
+  Design := spdGrid;
+  Accepted := False;
+  Extra := [NewType('Sx Bias', 'V'), NewType('Sx Temperature', 'K'),
+    NewType('Sx Spacer', 'mm'), NewType('Sx Flow B', 'sccm')];
+  FNotebook.Manager.Flush;
+  Drive(
+    procedure(F: TForm)
+    var
+      D: TdlgSeriesPlan;
+      I: Integer;
+    begin
+      D := F as TdlgSeriesPlan;
+      AddFactorThroughDialog(D, FPower, '100; 200; 300');
+      AddFactorThroughDialog(D, FPressure, '1; 2; 3');
+      Assert.AreEqual(Ord(spdGrid), D.cbDesign.ItemIndex, 'two factors keep the grid');
+      Assert.IsTrue(D.edLevelsB.Visible);
+      Assert.AreEqual('1; 2; 3', D.edLevelsB.Text, 'levels typed in the entry fill the box');
+      AddFactorThroughDialog(D, FArFlow, '10; 20; 30');
+      Assert.AreEqual(Ord(spdTaguchi), D.cbDesign.ItemIndex, 'a third factor selects Taguchi');
+      AddFactorThroughDialog(D, Extra[0], '-50; -100; -150');
+      Assert.AreEqual(4, D.lvFactors.Items.Count);
+      Assert.IsFalse(D.edLevelsA.Visible, 'levels of 3 or more factors are edited per factor');
+      Assert.AreEqual('-50; -100; -150', D.lvFactors.Items[3].SubItems[2]);
+      Assert.IsTrue(Pos('Taguchi L9: 9 points', D.lblLevelsHint.Caption) > 0,
+        D.lblLevelsHint.Caption);
+      for I := 1 to 3 do
+        AddFactorThroughDialog(D, Extra[I], '1; 2; 3');
+      Assert.AreEqual(7, D.lvFactors.Items.Count);
+      Assert.IsFalse(D.btnFactorAdd.Enabled, 'seven factors is the limit');
+      D.lvFactors.ItemIndex := 6;
+      D.btnFactorRemove.Click;
+      D.lvFactors.ItemIndex := 5;
+      D.btnFactorRemove.Click;
+      D.lvFactors.ItemIndex := 4;
+      D.btnFactorRemove.Click;
+      Assert.IsTrue(D.btnFactorAdd.Enabled);
+      D.btnOKClick(D.btnOK);
+    end,
+    procedure
+    begin
+      Accepted := TdlgSeriesPlan.Execute(FNotebook.Manager, FProjectId, Title,
+        Purpose, P, Levels, Design, False);
+    end);
+  Assert.IsTrue(Accepted);
+  Assert.IsTrue(Design = spdTaguchi);
+  Assert.AreEqual<NativeInt>(4, Length(P.Factors));
+  Assert.AreEqual('100; 200; 300|1; 2; 3|10; 20; 30|-50; -100; -150', Levels);
 end;
 
 initialization

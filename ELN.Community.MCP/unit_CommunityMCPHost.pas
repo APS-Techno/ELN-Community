@@ -61,6 +61,16 @@ begin
     raise EArgumentException.Create('Required option: --' + Name);
 end;
 
+function HasFlag(const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to ParamCount do
+    if ParamStr(I) = '--' + Name then
+      Exit(True);
+  Result := False;
+end;
+
 procedure CheckOptions;
 var
   I: Integer;
@@ -71,6 +81,11 @@ begin
   while I <= ParamCount do
   begin
     Arg := ParamStr(I);
+    if Arg = '--upgrade' then
+    begin
+      Inc(I);
+      Continue;
+    end;
     EqualAt := Pos('=', Arg);
     if EqualAt > 0 then
       Name := Copy(Arg, 1, EqualAt - 1)
@@ -87,7 +102,8 @@ end;
 
 procedure RunCommunityServer;
 var
-  NotebookPath, StoragePath, UploadPath, PluginsPath: string;
+  NotebookPath, StoragePath, UploadPath, PluginsPath, BackupPath: string;
+  AllowUpgrade: Boolean;
   Notebook: TLocalNotebook;
   Manager: TObjectManager;
   Plugins: TPluginHost;
@@ -100,6 +116,7 @@ var
   Reranker: TCrossEncoderFactory;
 begin
   CheckOptions;
+  AllowUpgrade := HasFlag('upgrade');
   NotebookPath := RequiredPath('notebook');
   StoragePath := OptionalPath('storage');
   UploadPath := RequiredPath('upload-root');
@@ -118,6 +135,15 @@ begin
   try
     Notebook := TLocalNotebook.Open(NotebookPath, StoragePath);
   except
+    on E: ELocalNotebookUpgradeRequired do
+    begin
+      if not AllowUpgrade then
+        raise;
+      BackupPath := TLocalNotebook.Upgrade(NotebookPath);
+      WriteLn(ErrOutput, 'Upgraded notebook; backup: ' + BackupPath);
+      Flush(ErrOutput);
+      Notebook := TLocalNotebook.Open(NotebookPath, StoragePath);
+    end;
     on E: ELocalNotebookStorageRequired do
       raise EArgumentException.Create(E.Message +
         '. Pass --storage with the notebook''s attachment directory.');

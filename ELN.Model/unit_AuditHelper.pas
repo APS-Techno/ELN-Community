@@ -10,7 +10,8 @@ uses
 /// callers, and never through a surrogate pair.
 procedure RecordAudit(AManager: TObjectManager; AEntityType: TAuditEntityType;
   AEntityId: Int64; AOperation: TAuditOperation; AUserId: Integer;
-  const ADescription: string);
+  const ADescription: string; const AClientInfo: string = '';
+  const ASessionId: string = ''; ADeviceId: Integer = 0);
 
 implementation
 
@@ -20,7 +21,8 @@ uses
 
 procedure RecordAudit(AManager: TObjectManager; AEntityType: TAuditEntityType;
   AEntityId: Int64; AOperation: TAuditOperation; AUserId: Integer;
-  const ADescription: string);
+  const ADescription: string; const AClientInfo: string;
+  const ASessionId: string; ADeviceId: Integer);
 const
   MAX_DESCRIPTION = 500;   // TAuditLog.Description column length
 var
@@ -42,6 +44,12 @@ begin
     Entry.UserId := AUserId;
     Entry.Timestamp := UTCNow;
     Entry.Description := Desc;
+    if Trim(AClientInfo) <> '' then
+      Entry.ClientInfo := Copy(Trim(AClientInfo), 1, 200);
+    if Trim(ASessionId) <> '' then
+      Entry.SessionId := Copy(Trim(ASessionId), 1, 64);
+    if ADeviceId > 0 then
+      Entry.DeviceId := ADeviceId;
     AManager.Save(Entry);
     AManager.Flush;
   except

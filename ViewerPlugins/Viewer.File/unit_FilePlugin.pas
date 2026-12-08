@@ -9,12 +9,14 @@ uses
 
 type
 
-  TELNFileViewerPlugin = class(TELNBaseViewerPlugin)
+  TELNFileViewerPlugin = class(TELNBaseViewerPlugin, IReaderIdentity)
   protected
     function CreateViewerFrame: TFrame; override;
     function GetParams: TPluginParams; override;
   public
     function LoadFromFile(const AFileName: string): Boolean; override;
+    function GetReaderId: string;
+    function GetReaderVersion: string;
   end;
 
   procedure Register;
@@ -41,6 +43,16 @@ end;
 function TELNFileViewerPlugin.CreateViewerFrame: TFrame;
 begin
   Result := TframeFileViewer.Create(nil);
+end;
+
+function TELNFileViewerPlugin.GetReaderId: string;
+begin
+  Result := 'aps.file';
+end;
+
+function TELNFileViewerPlugin.GetReaderVersion: string;
+begin
+  Result := '1';
 end;
 
 function TELNFileViewerPlugin.GetParams: TPluginParams;

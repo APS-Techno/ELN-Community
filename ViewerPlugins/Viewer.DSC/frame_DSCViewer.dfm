@@ -61,7 +61,7 @@ object frameDSCViewer: TframeDSCViewer
       '  warmup warmupTime B Ion Ti '
       'finish')
     ReadOnly = True
-    SelectedColor.Alpha = 0.400000005960464500
+    SelectedColor.Opacity = 102
     ExplicitTop = 224
     ExplicitHeight = 783
   end

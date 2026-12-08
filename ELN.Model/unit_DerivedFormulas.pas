@@ -18,6 +18,8 @@ type
   end;
 
   TDerivedFormulaCompute = reference to function(const Inputs: TArray<Double>): Double;
+  TDerivedFormulaComputeTolerance = reference to function(
+    const Means, Uncertainties: TArray<Double>): Double;
 
   TDerivedFormula = record
     Id: string;
@@ -28,6 +30,7 @@ type
     ResultTitle: string;
     ResultUnits: string;
     Compute: TDerivedFormulaCompute;
+    ComputeTolerance: TDerivedFormulaComputeTolerance;
     function RoleIndex(const Role: string): Integer;
     function Evaluate(const Inputs: TArray<Double>): Double;
   end;
@@ -120,6 +123,17 @@ begin
     function(const Inputs: TArray<Double>): Double
     begin
       Result := Inputs[0] / (2 * Inputs[1] * Inputs[2]);
+    end;
+  Result.ComputeTolerance :=
+    function(const Means, Uncertainties: TArray<Double>): Double
+    var
+      K: Double;
+    begin
+      K := Means[0] / (2 * Means[1] * Means[2]);
+      Result := Sqrt(
+        Sqr(Uncertainties[0] / (2 * Means[1] * Means[2])) +
+        Sqr(K * Uncertainties[1] / Means[1]) +
+        Sqr(K * Uncertainties[2] / Means[2]));
     end;
 end;
 

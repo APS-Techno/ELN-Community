@@ -87,7 +87,7 @@ object frameLAMMPSViewer: TframeLAMMPSViewer
             Width = 3
           end>
         ReadOnly = True
-        SelectedColor.Alpha = 0.400000005960464500
+        SelectedColor.Opacity = 102
       end
     end
     object tabDump: TTabSheet

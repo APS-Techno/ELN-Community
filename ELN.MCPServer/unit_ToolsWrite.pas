@@ -24,6 +24,7 @@ function GetOptNum(const Params: TJSONObject; const Key: string;
   out Value: Double): Boolean;
 function GetOptBool(const Params: TJSONObject; const Key: string;
   ADefault: Boolean): Boolean;
+procedure CheckPathUnderRoot(const Root, Path, ParamName, RootName: string);
 procedure CheckUploadPathAllowed(const Context: TToolContext;
   const FilePath: string);
 procedure CheckDownloadPathAllowed(const Context: TToolContext;
@@ -72,13 +73,14 @@ type
 // checks — the caller must do those. Item, FileType, and FilePath must all
 // have been validated before calling.
 function AttachFileToItem(const Context: TToolContext; ItemId: Integer;
-  const FilePath: string; FileTypeId: Integer; const Title: string): TAttachedFileInfo;
+  const FilePath: string; FileTypeId: Integer; const Title: string;
+  SourceFileId: Int64 = 0): TAttachedFileInfo;
 
 implementation
 
 uses
   System.SysUtils, System.Classes, System.IOUtils,
-  System.StrUtils, System.DateUtils,
+  System.StrUtils, System.DateUtils, System.RegularExpressions,
   System.Generics.Collections, System.TypInfo, System.Rtti,
   Aurelius.Engine.ObjectManager, Aurelius.Criteria.Linq,
   Aurelius.Drivers.Interfaces,
@@ -100,6 +102,7 @@ uses
   unit_ToolHelpers, unit_ToolDownloads, unit_AnalysisSettingsModel,
   unit_Hypothesis, unit_HypothesisGuard, unit_HypothesisEvidence,
   unit_ValueChecks,
+  unit_ReaderWriteVerify,
   unit_DerivedFormulas, unit_DerivedValueModel;
 
 
@@ -919,8 +922,64 @@ begin
   end;
 end;
 
+const
+  MAX_ITEM_DEPTH = 1000;
+
+function ExtractSpecimenCode(const S: string): string;
+var
+  M: TMatch;
+begin
+  M := TRegEx.Match(S, '(?:^|[^0-9A-Za-z])(\d{6}[A-Za-z])(?:$|[^0-9A-Za-z])');
+  if M.Success and (M.Groups.Count > 1) then
+    Result := UpperCase(M.Groups[1].Value)
+  else
+    Result := '';
+end;
+
+function SpecimenCodeMismatchWarning(const Context: TToolContext; Item: TItem;
+  const FileTitle: string): string;
+var
+  FileCode, ItemCode: string;
+  Cur: TItem;
+  Depth: Integer;
+begin
+  Result := '';
+  FileCode := ExtractSpecimenCode(FileTitle);
+  if (FileCode = '') or (Item = nil) then
+    Exit;
+  Cur := Item;
+  Depth := 0;
+  while Assigned(Cur) and (Depth <= MAX_ITEM_DEPTH) do
+  begin
+    ItemCode := ExtractSpecimenCode(Cur.Title);
+    if (ItemCode <> '') and not SameText(ItemCode, FileCode) then
+      Exit(Format('specimen_code_mismatch: file "%s" names %s under item "%s" (%s).',
+        [FileTitle, FileCode, Cur.Title, ItemCode]));
+    if Cur.Parent <= 0 then
+      Break;
+    Cur := Context.Manager.Find<TItem>(Cur.Parent);
+    Inc(Depth);
+  end;
+end;
+
+procedure AppendWarning(Obj: TJSONObject; const Warning: string);
+var
+  Arr: TJSONArray;
+begin
+  if Warning = '' then
+    Exit;
+  Arr := Obj.FindValue('warnings') as TJSONArray;
+  if Arr = nil then
+  begin
+    Arr := TJSONArray.Create;
+    Obj.AddPair('warnings', Arr);
+  end;
+  Arr.Add(Warning);
+end;
+
 function AttachFileToItem(const Context: TToolContext; ItemId: Integer;
-  const FilePath: string; FileTypeId: Integer; const Title: string): TAttachedFileInfo;
+  const FilePath: string; FileTypeId: Integer; const Title: string;
+  SourceFileId: Int64): TAttachedFileInfo;
 var
   Item: TItem;
   Project: TProject;
@@ -944,6 +1003,8 @@ begin
   F.Hash := Hash;
   F.CreatedDate := UTCNow;
   F.CreatedBy := Context.User.Id;
+  if SourceFileId > 0 then
+    F.SourceFileId := SourceFileId;
   F.Item := Item;
   Item.Files.Add(F);
   Context.Manager.Update(Item);
@@ -985,7 +1046,8 @@ begin
 
   RecordAudit(Context.Manager, aetFile, F.Id, aoCreate,
     Context.User.Id,
-    'MCP: Added file "' + Title + '" to item "' + Item.Title + '"');
+    'MCP: Added file "' + Title + '" to item "' + Item.Title + '"',
+    Context.ClientInfo, Context.SessionId, Context.DeviceId);
 
   Result.Id := F.Id;
   Result.Title := F.Title;
@@ -999,12 +1061,16 @@ begin
     raise Exception.CreateFmt('%s must not contain ":", "/" or "\".', [ParamName]);
 end;
 
+procedure CheckSourceFile(const Context: TToolContext; Item: TItem;
+  FileId: Int64); forward;
+
 function HandleUploadFile(const Params: TJSONObject;
   const Context: TToolContext): TJSONObject;
 var
   ItemId, FileTypeId: Integer;
-  FilePath, Title: string;
-  HasTitle: Boolean;
+  SourceFileId: Int64;
+  FilePath, Title, Warn: string;
+  HasTitle, HasSourceFile: Boolean;
   Item: TItem;
   FType: TFileType;
   Info: TAttachedFileInfo;
@@ -1015,6 +1081,10 @@ begin
   HasTitle := GetOptStr(Params, 'title', Title);
   if HasTitle then
     CheckFileTitleChars(Title, 'title');
+  SourceFileId := 0;
+  HasSourceFile := GetOptInt64(Params, 'source_file_id', SourceFileId);
+  if HasSourceFile and (SourceFileId <= 0) then
+    raise Exception.Create('source_file_id must be a positive file id');
 
   // Confine the source path before touching the filesystem so a bad path is
   // rejected without leaking FileExists probe-style information about arbitrary
@@ -1043,14 +1113,21 @@ begin
 
   if not HasTitle then
     Title := AttachmentTitle(FilePath, FType.Ext);
+  if HasSourceFile then
+    CheckSourceFile(Context, Item, SourceFileId);
 
-  Info := AttachFileToItem(Context, ItemId, FilePath, FileTypeId, Title);
+  Info := AttachFileToItem(Context, ItemId, FilePath, FileTypeId, Title,
+    SourceFileId);
 
   Result := TJSONObject.Create;
   Result.AddPair('id', TJSONNumber.Create(Info.Id));
   Result.AddPair('title', Info.Title);
   Result.AddPair('full_name', Info.FullName);
   Result.AddPair('hash', Info.Hash);
+  if SourceFileId > 0 then
+    Result.AddPair('source_file_id', TJSONNumber.Create(SourceFileId));
+  Warn := SpecimenCodeMismatchWarning(Context, Item, Title);
+  AppendWarning(Result, Warn);
 end;
 
 function MakeUploadFileSchema: TJSONObject;
@@ -1081,6 +1158,11 @@ begin
   P.AddPair('type', 'string');
   P.AddPair('description', 'File title (default: filename without extension); must not contain ":", "/" or "\"');
   Props.AddPair('title', P);
+
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description', 'Optional upstream source file ID in the same item lineage (e.g., raw scan for a fit file)');
+  Props.AddPair('source_file_id', P);
 
   Result.AddPair('properties', Props);
   Req := TJSONArray.Create;
@@ -1249,9 +1331,6 @@ begin
 end;
 
 
-const
-  MAX_ITEM_DEPTH = 1000;
-
 type
   TValueEntry = record
     ItemId: Integer;
@@ -1319,6 +1398,8 @@ begin
   Result.ValueTypeId := GetReqInt(Params, 'value_type_id');
   if not GetOptNum(Params, 'tolerance', Result.Tolerance) then
     Result.Tolerance := 0;
+  if Result.Tolerance < 0 then
+    raise Exception.Create('tolerance must not be negative');
   if GetOptStr(Params, 'description', Result.Description) then
     CheckMaxLen(Result.Description, 'description', MAX_DESC_LEN);
   Result.RecType := TEST_RESULT;
@@ -1489,6 +1570,10 @@ begin
         Val.Description := Entries[I].Description;
         Val.CreatedDate := UTCNow;
         Val.CreatedBy := Context.User.Id;
+        if Trim(Context.ClientInfo) <> '' then
+          Val.CreatedClient := Copy(Trim(Context.ClientInfo), 1, 200);
+        if Trim(Context.SessionId) <> '' then
+          Val.CreatedSessionId := Copy(Trim(Context.SessionId), 1, 64);
         ApplySource(Val, Entries[I].Source);
         Operation.Update(Item);
         Stored[I] := Val;
@@ -1508,7 +1593,8 @@ begin
       for I := 0 to High(Stored) do
         RecordAudit(Operation, aetValue, Stored[I].Id, aoCreate,
           Context.User.Id,
-          'MCP: Added value to item "' + Stored[I].Item.Title + '"');
+          'MCP: Added value to item "' + Stored[I].Item.Title + '"',
+          Context.ClientInfo, Context.SessionId, Context.DeviceId);
       Transaction.Commit;
       Committed := True;
     finally
@@ -1541,15 +1627,31 @@ function HandleAddValue(const Params: TJSONObject;
 var
   Entry: TValueEntry;
   Rows: TJSONArray;
+  Verifier: TReaderWriteVerifier;
+  Item: TItem;
+  F: unit_Item.TFile;
 begin
   Entry := ParseValueEntry(Params);
   ValidateValueEntry(Context, Entry, LoadToleranceFactor(Context.Manager),
     GetOptBool(Params, 'confirm_out_of_range', False));
+  Verifier := TReaderWriteVerifier.Create(Context);
+  try
+    Verifier.Verify(Entry.Source, Entry.Value, Entry.AnalysisSnapshot);
+  finally
+    Verifier.Free;
+  end;
   Rows := StoreValueEntries(Context, [Entry]);
   try
     Result := Rows.Remove(0) as TJSONObject;
   finally
     Rows.Free;
+  end;
+  if Entry.Source.FileId > 0 then
+  begin
+    Item := Context.Manager.Find<TItem>(Entry.ItemId);
+    F := Context.Manager.Find<unit_Item.TFile>(Entry.Source.FileId);
+    if Assigned(Item) and Assigned(F) then
+      AppendWarning(Result, SpecimenCodeMismatchWarning(Context, Item, F.Title));
   end;
 end;
 
@@ -1562,6 +1664,10 @@ var
   Confirm: Boolean;
   Rows: TJSONArray;
   I: Integer;
+  Verifier: TReaderWriteVerifier;
+  Item: TItem;
+  F: unit_Item.TFile;
+  Warn: string;
 begin
   if (Params = nil) or not (Params.FindValue('values') is TJSONArray) then
     raise Exception.Create(
@@ -1576,22 +1682,40 @@ begin
   Confirm := GetOptBool(Params, 'confirm_out_of_range', False);
   Factor := LoadToleranceFactor(Context.Manager);
   SetLength(Entries, Arr.Count);
-  for I := 0 to Arr.Count - 1 do
-    try
-      if not (Arr.Items[I] is TJSONObject) then
-        raise Exception.Create('the entry is not a JSON object');
-      Entries[I] := ParseValueEntry(TJSONObject(Arr.Items[I]));
-      ValidateValueEntry(Context, Entries[I], Factor, Confirm);
-    except
-      on E: Exception do
-        raise Exception.CreateFmt('values[%d] refused; nothing was stored: %s',
-          [I, E.Message]);
-    end;
+  Verifier := TReaderWriteVerifier.Create(Context);
+  try
+    for I := 0 to Arr.Count - 1 do
+      try
+        if not (Arr.Items[I] is TJSONObject) then
+          raise Exception.Create('the entry is not a JSON object');
+        Entries[I] := ParseValueEntry(TJSONObject(Arr.Items[I]));
+        ValidateValueEntry(Context, Entries[I], Factor, Confirm);
+        Verifier.Verify(Entries[I].Source, Entries[I].Value,
+          Entries[I].AnalysisSnapshot);
+      except
+        on E: Exception do
+          raise Exception.CreateFmt('values[%d] refused; nothing was stored: %s',
+            [I, E.Message]);
+      end;
+  finally
+    Verifier.Free;
+  end;
 
   Rows := StoreValueEntries(Context, Entries);
   Result := TJSONObject.Create;
   Result.AddPair('count', TJSONNumber.Create(Rows.Count));
   Result.AddPair('values', Rows);
+  for I := 0 to High(Entries) do
+    if Entries[I].Source.FileId > 0 then
+    begin
+      Item := Context.Manager.Find<TItem>(Entries[I].ItemId);
+      F := Context.Manager.Find<unit_Item.TFile>(Entries[I].Source.FileId);
+      if Assigned(Item) and Assigned(F) then
+      begin
+        Warn := SpecimenCodeMismatchWarning(Context, Item, F.Title);
+        AppendWarning(Result, Warn);
+      end;
+    end;
 end;
 
 const
@@ -1721,7 +1845,8 @@ begin
       try
         Stored := Derived.Store(Operation.Find<TItem>(ItemId), Computation,
           Description, Context.User.Id,
-          'MCP: Added derived value to item "' + ItemTitle + '"');
+          'MCP: Added derived value to item "' + ItemTitle + '"',
+          Context.ClientInfo, Context.SessionId, Context.DeviceId);
       except
         on E: EDerivedValueError do
           raise Exception.Create(E.Message);
@@ -2844,9 +2969,9 @@ end;
 function HandleReattachFile(const Params: TJSONObject;
   const Context: TToolContext): TJSONObject;
 var
-  FileId: Int64;
+  FileId, SourceFileId: Int64;
   FilePath: string;
-  Force, Existed: Boolean;
+  Force, Existed, HasSourceFile: Boolean;
   F: unit_Item.TFile;
   Item: TItem;
   Project: TProject;
@@ -2858,6 +2983,12 @@ begin
   FileId := GetReqInt64(Params, 'file_id');
   FilePath := GetReqStr(Params, 'file_path');
   Force := GetOptBool(Params, 'force', False);
+  SourceFileId := 0;
+  HasSourceFile := GetOptInt64(Params, 'source_file_id', SourceFileId);
+  if HasSourceFile and (SourceFileId <= 0) then
+    raise Exception.Create('source_file_id must be a positive file id');
+  if HasSourceFile and (SourceFileId = FileId) then
+    raise Exception.Create('source_file_id cannot equal file_id');
 
   CheckUploadPathAllowed(Context, FilePath);
   if not System.SysUtils.FileExists(FilePath) then
@@ -2875,6 +3006,8 @@ begin
   if IsItemSignedCheck(Context.Manager, Item.Id) then
     raise Exception.CreateFmt(
       'Item %d is signed; its files cannot be reattached.', [Item.Id]);
+  if HasSourceFile then
+    CheckSourceFile(Context, Item, SourceFileId);
 
   Project := Context.Manager.Find<TProject>(Item.ProjectID);
   if not Assigned(Project) then
@@ -2906,10 +3039,13 @@ begin
   Context.Storage.CopyIn(FilePath, RemotePath);
 
   F.Hash := Hash;
+  if HasSourceFile then
+    F.SourceFileId := SourceFileId;
   Context.Manager.Update(F);
   RecordAudit(Context.Manager, aetFile, F.Id, aoUpdate, Context.User.Id,
     Format('MCP: Reattached bytes for file "%s" on item "%s" (repair)',
-      [F.FullName, Item.Title]));
+      [F.FullName, Item.Title]),
+    Context.ClientInfo, Context.SessionId, Context.DeviceId);
   TConflictHandler.SafeFlush(Context.Manager);
 
   Result := TJSONObject.Create;
@@ -2918,6 +3054,8 @@ begin
   Result.AddPair('full_name', F.FullName);
   Result.AddPair('path', RemotePath);
   Result.AddPair('hash', Hash);
+  if F.SourceFileId.HasValue then
+    Result.AddPair('source_file_id', TJSONNumber.Create(F.SourceFileId.Value));
   Result.AddPair('overwritten', TJSONBool.Create(Existed));
 end;
 
@@ -2950,6 +3088,12 @@ begin
     'Overwrite bytes already in storage (default false). Without it the ' +
     'call is refused when the file is already present.');
   Props.AddPair('force', P);
+
+  P := TJSONObject.Create;
+  P.AddPair('type', 'integer');
+  P.AddPair('description',
+    'Optional upstream source file ID in the same item lineage');
+  Props.AddPair('source_file_id', P);
 
   Result.AddPair('properties', Props);
   Req := TJSONArray.Create;
@@ -3348,7 +3492,10 @@ begin
     'if it is correct. The response lists confirmed issues. Use add_values ' +
     'to store several values in one step. A value computed from other ' +
     'stored values by a named formula (source kind Derived, for example a ' +
-    'wear rate) is made with add_derived_value, not with add_value.',
+    'wear rate) is made with add_derived_value, not with add_value. The ' +
+    'stored value includes a url field - an eln://value/N link that opens ' +
+    'the value in the desktop ELN client when clicked in a markdown-rendering ' +
+    'chat client.',
     MakeAddValueSchema, HandleAddValue, tscProjectScoped, taWrite);
 
   Registry.Register('add_values',
@@ -3361,7 +3508,8 @@ begin
     'entry is checked before anything is written; if one entry is refused, ' +
     'the error names its index (values[i]) and nothing is stored. ' +
     'confirm_out_of_range: true applies to all entries. One audit row is ' +
-    'written per value.',
+    'written per value. Each stored value includes a url field - an ' +
+    'eln://value/N link that opens the value in the desktop ELN client.',
     MakeAddValuesSchema, HandleAddValues, tscProjectScoped, taWrite);
 
   Registry.Register('add_derived_value',

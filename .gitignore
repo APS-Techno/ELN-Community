@@ -53,6 +53,8 @@ ELN.Desktop/Assets/DevTools/ToolBars/Dark/
 .superpowers/
 .worktrees/
 CLAUDE.md
+CLAUDE.local.md
 AGENTS.md
+.mcp.json
 node_modules/
 ELN.Desktop/Assets/Runtime/Help/help-index.js

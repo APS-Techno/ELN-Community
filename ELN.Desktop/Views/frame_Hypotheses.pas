@@ -46,9 +46,11 @@ type
     tsOverview: TTabSheet;
     lblKeyValue: TLabel;
     lblStatementCap: TLabel;
+    pnlStatementText: TPanel;
     memStatement: TMemo;
     pnlChange: TPanel;
     lblChangeCap: TLabel;
+    pnlChangeText: TPanel;
     memChange: TMemo;
     tsRuns: TTabSheet;
     lvRuns: TListView;
@@ -56,6 +58,7 @@ type
     lblRunsHint: TLabel;
     btnAttachSelected: TButton;
     btnDetach: TButton;
+    btnMakeRun: TButton;
     tsEvidence: TTabSheet;
     lvEvidence: TListView;
     pnlEvidenceButtons: TRzPanel;
@@ -64,7 +67,9 @@ type
     btnRemoveEvidence: TButton;
     tsConclusion: TTabSheet;
     lblConclusionCap: TLabel;
+    pnlConclusionText: TPanel;
     memConclusion: TMemo;
+    lblConclusionMissing: TLabel;
     pnlConclusionButtons: TRzPanel;
     lblOutcome: TLabel;
     cbOutcome: TComboBox;
@@ -115,6 +120,9 @@ type
     procedure btnSubmitClick(Sender: TObject);
     procedure memGateCommentChange(Sender: TObject);
     procedure btnGateClick(Sender: TObject);
+    procedure lblKeyValueClick(Sender: TObject);
+    procedure lvRunsSelectItem(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure btnMakeRunClick(Sender: TObject);
   private
     FVM: THypothesesVM;
     FLook: TTreeLook;             
@@ -122,6 +130,8 @@ type
     FSelecting: Boolean;          
     FShownId: Integer;            
     FDraftCopied: Boolean;        
+    FGateSavedHeight: Integer;
+    FGateSavedPPI: Integer;
     FOnNavigateItem: THypNavigateItemEvent;
     FOnGetSelectedItemId: THypSelectedItemFunc;
     FOnRunsChanged: TNotifyEvent;
@@ -130,6 +140,7 @@ type
     procedure EnsureVM;
     procedure FillTree;
     procedure ShowDetail;
+    procedure RefreshConclusionState;
     function DraftDiscardedNotice: string;
     procedure ShowRows;
     procedure ShowGate;
@@ -157,7 +168,7 @@ type
     /// <summary>Raised after a step that can change who a hypothesis waits
     /// on - a gate (Approve/Reject/Accept/Return), Submit, a proposal, or
     /// Abandon - so the host can refresh the dashboard's "Waiting for You"
-    /// list. Never reloads the item tree.</summary>
+    /// list and the item tree's hypothesis badge and line.</summary>
     property OnDecisionsChanged: TNotifyEvent read FOnDecisionsChanged
       write FOnDecisionsChanged;
   end;
@@ -167,7 +178,7 @@ implementation
 {$R *.dfm}
 
 uses
-  Vcl.Clipbrd,
+  Vcl.Clipbrd, Vcl.Themes,
   unit_DataModel,
   unit_TreeAppearance,
   unit_Project,
@@ -180,6 +191,9 @@ uses
 const
   SEP = '  ' + #$00B7 + '  ';     
   EMDASH = #$2014;
+  RUNS_HINT_DEFAULT = 'Double-click to open the item.';
+  SUBMIT_HINT_REVIEW = 'Send the conclusion to an approver, who accepts it or returns it for more work';
+  SUBMIT_HINT_SELF = 'Close the hypothesis with this conclusion and outcome';
   AMBER = $000080D0;              
   ROW_OK = 0;
   ROW_NOT_READABLE = 1;
@@ -323,8 +337,9 @@ end;
 procedure TframeHypotheses.ShowDetail;
 var
   D: THypothesisDetail;
-  S, Outcome, Warning, KeyValue, Notice, DraftNotice: string;
-  DraftKept: Boolean;
+  S, Outcome, Warning, KeyValue, Notice, DraftNotice, ActionHint, Waiting: string;
+  DraftKept, ConclusionEditable: Boolean;
+  LastBack: THypothesisHistoryView;
 begin
   if FVM = nil then
     Exit;
@@ -337,6 +352,14 @@ begin
     not (FVM.Detail.Summary.Status in [hsRejected, hsAbandoned]);
   btnEdit.Enabled := FVM.CanEditSelected;
   btnAbandon.Enabled := FVM.CanAbandon;
+  ActionHint := FVM.EditHint;
+  if ActionHint = '' then
+    ActionHint := 'Edit the draft.';
+  btnEdit.Hint := ActionHint;
+  ActionHint := FVM.AbandonHint;
+  if ActionHint = '' then
+    ActionHint := 'Stop this work and record why.';
+  btnAbandon.Hint := ActionHint;
 
   pnlDetail.Visible := FVM.HasDetail;
   lblEmpty.Visible := not FVM.HasDetail;
@@ -369,14 +392,20 @@ begin
   try
     lblTitle.Caption := Format('%s  (#%d)', [D.Summary.Title, D.Summary.Id]);
 
-    S := THypothesesVM.StatusCaption(D.Summary);
+    S := THypothesesVM.StatusCaption(D.Summary, FVM.SelfReview);
     Outcome := THypothesesVM.OutcomeCaption(D);
-    if Outcome <> '' then
+    if (Outcome <> '') and not FVM.SelfReview then
       S := S + SEP + Outcome;
+    if not FVM.SelfReview and THypothesesVM.LastReturn(D, LastBack) then
+      S := S + SEP + 'returned';
     if FVM.SealState = hssIntact then
       S := S + SEP + THypothesesVM.SealText(hssIntact);
     if Length(FVM.GateTargets) = 0 then
-      S := S + SEP + THypothesesVM.WaitingText(D.Summary.Status);
+    begin
+      Waiting := THypothesesVM.WaitingText(D.Summary.Status, FVM.SelfReview);
+      if Waiting <> '' then
+        S := S + SEP + Waiting;
+    end;
     lblStatus.Caption := S;
 
     Warning := '';
@@ -408,6 +437,13 @@ begin
     ShowAtTop(lblKeyValue, KeyValue <> '', nil);
     memStatement.Text := D.Statement;
     memChange.Text := D.Change;
+    var ShownFill := StyleServices.GetSystemColor(clWindow);
+    if Assigned(vstHypotheses.FocusedNode) then
+      ShownFill := FLook.RowTint(vstHypotheses.FocusedNode);
+    pnlStatementText.Color := ShownFill;
+    memStatement.Color := ShownFill;
+    pnlChangeText.Color := ShownFill;
+    memChange.Color := ShownFill;
     pnlChange.Visible := Trim(D.Change) <> '';
 
     ShowRows;
@@ -427,15 +463,57 @@ begin
         else
           cbOutcome.ItemIndex := -1;    
       end;
-    memConclusion.ReadOnly := not FVM.CanSubmit;
-    cbOutcome.Enabled := FVM.CanSubmit;
-    btnSubmit.Enabled := FVM.CanSubmit;
+    ConclusionEditable := FVM.CanSubmit and (not FVM.SelfReview or FVM.CanClose);
+    memConclusion.ReadOnly := not ConclusionEditable;
+    if ConclusionEditable then
+    begin
+      memConclusion.BorderStyle := bsSingle;
+      ShownFill := StyleServices.GetSystemColor(clWindow);
+    end
+    else
+      memConclusion.BorderStyle := bsNone;
+    pnlConclusionText.Color := ShownFill;
+    memConclusion.Color := ShownFill;
+    cbOutcome.Enabled := ConclusionEditable;
+    if FVM.SelfReview then
+    begin
+      btnSubmit.Caption := 'Close with conclusion';
+      btnSubmit.Hint := SUBMIT_HINT_SELF;
+    end
+    else
+    begin
+      btnSubmit.Caption := 'Submit conclusion';
+      btnSubmit.Hint := SUBMIT_HINT_REVIEW;
+    end;
+    RefreshConclusionState;
 
     ShowGate;
   finally
     FFilling := False;
   end;
   FShownId := D.Summary.Id;
+end;
+
+
+procedure TframeHypotheses.RefreshConclusionState;
+var
+  Missing, Reason: string;
+begin
+  if FVM = nil then
+    Exit;
+  Reason := FVM.CloseBlockedReason;
+  Missing := FVM.ConclusionMissing(memConclusion.Text, cbOutcome.ItemIndex >= 0);
+  if Reason <> '' then
+  begin
+    lblConclusionMissing.Caption := Reason;
+    btnSubmit.Hint := Reason;
+  end
+  else
+    lblConclusionMissing.Caption := Missing;
+  if FVM.SelfReview then
+    btnSubmit.Enabled := (Missing = '') and FVM.CanClose
+  else
+    btnSubmit.Enabled := (Missing = '') and FVM.CanSubmit;
 end;
 
 function TframeHypotheses.DraftDiscardedNotice: string;
@@ -470,6 +548,7 @@ var
   H: THypHistoryRow;
   LI: TListItem;
   I: Integer;
+  Hint: string;
 begin
   D := FVM.Detail;
 
@@ -498,6 +577,7 @@ begin
         LI.SubItems.Add('');
         LI.Data := Pointer(ROW_NOT_READABLE);
       end;
+      LI.SubItems.Add(IntToStr(FVM.RunEvidenceCount(I)));
     end;
   finally
     lvRuns.Items.EndUpdate;
@@ -505,6 +585,7 @@ begin
   tsRuns.Caption := Format('Runs (%d)', [Length(D.Runs)]);
   btnAttachSelected.Enabled := FVM.CanChangeRuns or FVM.CanAttachReferences;
   btnDetach.Enabled := FVM.CanChangeRuns or FVM.CanAttachReferences;
+  btnMakeRun.Enabled := False;
 
   lvEvidence.Items.BeginUpdate;
   try
@@ -531,6 +612,7 @@ begin
         LI.SubItems.Add('');
         LI.Data := Pointer(ROW_NOT_READABLE);
       end;
+      LI.SubItems.Add(FVM.EvidenceUnderCaption(I));
     end;
   finally
     lvEvidence.Items.EndUpdate;
@@ -538,6 +620,14 @@ begin
   tsEvidence.Caption := Format('Evidence (%d)', [Length(D.Evidence)]);
   btnCite.Enabled := FVM.CanChangeRuns;
   btnRemoveEvidence.Enabled := FVM.CanChangeRuns;
+  Hint := FVM.RunsHint;
+  if Hint = '' then
+    Hint := RUNS_HINT_DEFAULT;
+  lblRunsHint.Caption := Hint;
+  Hint := FVM.EvidenceHint;
+  if Hint = '' then
+    Hint := RUNS_HINT_DEFAULT;
+  lblEvidenceHint.Caption := Hint;
 
   Rows := FVM.HistoryRows;
   lvHistory.Items.BeginUpdate;
@@ -591,29 +681,57 @@ var
   Targets: TArray<THypothesisStatus>;
   From, T: THypothesisStatus;
   NeedsComment: Boolean;
+  Reason: string;
 
   function HelpLine(ATo: THypothesisStatus): string;
   begin
-    Result := THypothesesVM.GateCaption(From, ATo) + ' ' + EMDASH + ' ' +
-      THypothesesVM.GateHelp(From, ATo);
+    Result := THypothesesVM.GateCaption(From, ATo, FVM.SelfReview) + ' ' + EMDASH + ' ' +
+      THypothesesVM.GateHelp(From, ATo, FVM.SelfReview);
   end;
 
 begin
   Targets := OrderedGateTargets;
   From := FVM.Detail.Summary.Status;
-  pnlGate.Visible := Length(Targets) > 0;
+  Reason := '';
+  if Length(Targets) = 0 then
+    Reason := FVM.GateBlockedReason;
+  pnlGate.Visible := (Length(Targets) > 0) or (Reason <> '');
   if not pnlGate.Visible then
     Exit;
 
-  lblGate.Caption := DECISION_LABEL;
+  lblGate.Caption := FVM.DecisionLabel;
+  if Length(Targets) = 0 then
+  begin
+    if FGateSavedPPI = 0 then
+    begin
+      FGateSavedHeight := pnlGate.Height;
+      FGateSavedPPI := CurrentPPI;
+    end;
+    lblGateHelp1.Caption := Reason;
+    lblGateHelp2.Visible := False;
+    lblGateHint.Visible := False;
+    memGateComment.Visible := False;
+    pnlGateButtons.Visible := False;
+    pnlGate.Height := lblGateHelp1.Top + lblGateHelp1.Height +
+      lblGateHelp1.Margins.Bottom + 8;
+    Exit;
+  end;
+
+  if FGateSavedPPI <> 0 then
+  begin
+    pnlGate.Height := MulDiv(FGateSavedHeight, CurrentPPI, FGateSavedPPI);
+    FGateSavedPPI := 0;
+  end;
+  memGateComment.Visible := True;
+  pnlGateButtons.Visible := True;
   lblGateHelp1.Caption := HelpLine(Targets[0]);
-  btnGatePrimary.Caption := THypothesesVM.GateCaption(From, Targets[0]);
+  btnGatePrimary.Caption := THypothesesVM.GateCaption(From, Targets[0], FVM.SelfReview);
   btnGatePrimary.Tag := Ord(Targets[0]);
   btnGateSecondary.Visible := Length(Targets) > 1;
   if Length(Targets) > 1 then
   begin
     lblGateHelp2.Caption := HelpLine(Targets[1]);
-    btnGateSecondary.Caption := THypothesesVM.GateCaption(From, Targets[1]);
+    btnGateSecondary.Caption := THypothesesVM.GateCaption(From, Targets[1], FVM.SelfReview);
     btnGateSecondary.Tag := Ord(Targets[1]);
   end;
   ShowAtTop(lblGateHelp2, Length(Targets) > 1, lblGateHelp1);
@@ -622,7 +740,11 @@ begin
   for T in Targets do
     if FVM.GateNeedsComment(T) then
       NeedsComment := True;
-  lblGateHint.Caption := THypothesesVM.GateCommentHint(From, NeedsComment);
+  lblGateHint.Caption := THypothesesVM.GateCommentHint(From, NeedsComment, FVM.SelfReview);
+  if lblGateHelp2.Visible then
+    ShowAtTop(lblGateHint, True, lblGateHelp2)
+  else
+    ShowAtTop(lblGateHint, True, lblGateHelp1);
   if memGateComment.Text <> FVM.GateComment then
     memGateComment.Text := FVM.GateComment;
 end;
@@ -722,7 +844,7 @@ begin
   S := FVM.Nodes[Data.NodeIndex];
   case E.Column of
     0: E.CellText := S.Title;
-    1: E.CellText := THypothesesVM.StatusCaption(S);
+    1: E.CellText := THypothesesVM.StatusCaption(S, FVM.SelfReview);
     2: E.CellText := FVM.KeyValueText(S);
   end;
 end;
@@ -856,7 +978,8 @@ begin
     MessageDlg('Select an item in the item tree first.', mtInformation, [mbOK], 0);
     Exit;
   end;
-  if not TdlgHypothesisPick.Execute([FVM.Detail.Summary], HypId, Role,
+  if not TdlgHypothesisPick.Execute([FVM.Detail.Summary], Item.ProjectID,
+    FVM.SelfReview, HypId, Role,
     Format('Attach "%s" (selected in the item tree) to:', [Item.Title])) then
     Exit;
   O := FVM.AttachItem(HypId, ItemId, Role);
@@ -893,6 +1016,30 @@ begin
   ShowOutcome(O);
   if O.Ok and WasRun then
     RunsChanged;        
+end;
+
+procedure TframeHypotheses.lvRunsSelectItem(Sender: TObject; Item: TListItem;
+  Selected: Boolean);
+begin
+  btnMakeRun.Enabled := Selected and Assigned(FVM) and FVM.CanMakeRunAt(Item.Index);
+end;
+
+procedure TframeHypotheses.btnMakeRunClick(Sender: TObject);
+var
+  O: TVMOutcome;
+begin
+  if (FVM = nil) or (lvRuns.Selected = nil) or
+    not FVM.CanMakeRunAt(lvRuns.Selected.Index) then
+    Exit;
+  O := FVM.MakeRunAt(lvRuns.Selected.Index);
+  ShowOutcome(O);
+  if O.Ok then
+    RunsChanged;
+end;
+
+procedure TframeHypotheses.lblKeyValueClick(Sender: TObject);
+begin
+  pcDetail.ActivePage := tsRuns;
 end;
 
 
@@ -945,12 +1092,14 @@ procedure TframeHypotheses.memConclusionChange(Sender: TObject);
 begin
   if not FFilling and Assigned(FVM) then
     FVM.BeginConclusionDraft(memConclusion.Text);
+  RefreshConclusionState;
 end;
 
 procedure TframeHypotheses.cbOutcomeChange(Sender: TObject);
 begin
   if not FFilling and Assigned(FVM) then
     FVM.BeginConclusionDraft(memConclusion.Text);
+  RefreshConclusionState;
 end;
 
 procedure TframeHypotheses.btnSubmitClick(Sender: TObject);
@@ -964,7 +1113,10 @@ begin
   // VM refuses with the needs-outcome message instead of guessing.
   if cbOutcome.ItemIndex >= 0 then
     Outcome := THypothesisOutcome(cbOutcome.ItemIndex);
-  O := FVM.Submit(memConclusion.Text, Outcome);
+  if FVM.SelfReview then
+    O := FVM.Close(memConclusion.Text, Outcome)
+  else
+    O := FVM.Submit(memConclusion.Text, Outcome);
   ShowOutcome(O);
   if O.Ok then
     DecisionsChanged;   

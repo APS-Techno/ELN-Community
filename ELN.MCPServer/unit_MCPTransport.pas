@@ -94,7 +94,51 @@ begin
     if Req.IsNotification then
       Exit;
     if Req.Method = 'initialize' then
-      Response := TMCPProtocol.MakeInitializeResult(Req.Id)
+    begin
+      if Assigned(Registry) and Assigned(Req.Params) then
+      begin
+        var ClientLabel := '';
+        var RawInfo := Req.Params.FindValue('clientInfo');
+        if RawInfo is TJSONObject then
+        begin
+          var InfoObj := TJSONObject(RawInfo);
+          var CName := '';
+          var CVer := '';
+          InfoObj.TryGetValue<string>('name', CName);
+          InfoObj.TryGetValue<string>('version', CVer);
+          ClientLabel := Trim(CName);
+          if (ClientLabel <> '') and (Trim(CVer) <> '') then
+            ClientLabel := ClientLabel + '/' + Trim(CVer);
+        end;
+        var RawMeta := Req.Params.FindValue('_meta');
+        var ModelStr := '';
+        var ModelVer := '';
+        var RunId := '';
+        if RawMeta is TJSONObject then
+        begin
+          var MetaObj := TJSONObject(RawMeta);
+          MetaObj.TryGetValue<string>('agent_model', ModelStr);
+          MetaObj.TryGetValue<string>('agent_version', ModelVer);
+          MetaObj.TryGetValue<string>('run_id', RunId);
+        end;
+        if Trim(ModelStr) = '' then
+          ModelStr := GetEnvironmentVariable('ELN_AGENT_MODEL');
+        if Trim(ModelStr) <> '' then
+        begin
+          if Trim(ModelVer) <> '' then
+            ModelStr := Trim(ModelStr) + '@' + Trim(ModelVer)
+          else
+            ModelStr := Trim(ModelStr);
+          if ClientLabel <> '' then
+            ClientLabel := ClientLabel + ' [model=' + ModelStr + ']'
+          else
+            ClientLabel := 'model=' + ModelStr;
+        end;
+        if (ClientLabel <> '') or (Trim(RunId) <> '') then
+          Registry.SetClientSession(ClientLabel, Trim(RunId));
+      end;
+      Response := TMCPProtocol.MakeInitializeResult(Req.Id);
+    end
     else if Req.Method = 'tools/list' then
     begin
       ToolsList := Registry.GetToolsList;

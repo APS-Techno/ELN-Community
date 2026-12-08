@@ -24,8 +24,9 @@ function SummaryNeedsDecision(AGates: TGateEligibility;
 function NeedsMyApproval(AManager: TObjectManager;
   AUser: TUser; const AAccess: IProjectAccessPolicy): TArray<THypothesisSummary>;
 
-/// Of AItemIds, those attached to any hypothesis with Role = Run. Caller
-/// frees. Queries only the requested ids (chunked IN), never the whole table.
+/// Of AItemIds, those attached as Run to at least one hypothesis that is not
+/// final. Caller frees. Queries only the requested ids (chunked IN), never
+/// the whole table.
 function RunItemIds(AManager: TObjectManager;
   const AItemIds: TArray<Integer>): TDictionary<Integer, Boolean>;
 
@@ -68,11 +69,11 @@ type
     Waiting: Integer;
   end;
 
-/// Per project id: how many hypotheses it holds and how many of them wait
-/// on AUser (NeedsMyApproval, so the badge and "Waiting for You" agree).
-/// Projects without hypotheses are absent. Counts cover every project; the
-/// caller only shows them on project nodes AUser can already see. Caller
-/// frees.
+/// Per project id: how many of its hypotheses are not final and how many of
+/// them wait on AUser (NeedsMyApproval; always 0 for a self-review user).
+/// Projects without such hypotheses are absent. Counts cover every
+/// project; the caller only shows them on project nodes AUser can already
+/// see. Caller frees.
 function HypothesisBadges(AManager: TObjectManager;
   AUser: TUser; const AAccess: IProjectAccessPolicy): TDictionary<Integer, THypProjectBadge>;
 
@@ -84,6 +85,7 @@ uses
   Aurelius.Criteria.Base,
   Aurelius.Criteria.Linq,
   Aurelius.Criteria.Projections,
+  unit_HypothesisRules,
   unit_HypothesisRun,
   unit_HypothesisEvidence;
 
@@ -198,32 +200,27 @@ begin
   Result := NeedsMyApprovalIn(AManager, AUser, nil, AAccess);
 end;
 
-// A projection of ItemId alone, with the Run-role filter in the query: no
-// THypothesisRun entity is hydrated or attached to AManager's identity map
-// (the item tree calls this on the shared desktop manager on every fill), and
-// a projection is fresh by construction, so no .Refreshing is needed.
-function RunItemIds(AManager: TObjectManager;
-  const AItemIds: TArray<Integer>): TDictionary<Integer, Boolean>;
+function HypothesisStatuses(AManager: TObjectManager;
+  const AIds: TArray<Integer>): TDictionary<Integer, THypothesisStatus>;
 var
   Chunk: TArray<Variant>;
   Rows: TObjectList<TCriteriaResult>;
   Row: TCriteriaResult;
 begin
-  Result := TDictionary<Integer, Boolean>.Create;
-  if Length(AItemIds) = 0 then
-    Exit;
+  Result := TDictionary<Integer, THypothesisStatus>.Create;
   try
-    for Chunk in IdChunks(AItemIds) do
+    for Chunk in IdChunks(AIds) do
     begin
-      Rows := AManager.Find<THypothesisRun>
+      Rows := AManager.Find<THypothesis>
         .Select(TProjections.ProjectionList
-          .Add(TProjections.Prop('ItemId').As_('ItemId')))
-        .Where(Linq['ItemId']._In(Chunk) and (Linq['Role'] = Ord(hrrRun)))
+          .Add(TProjections.Prop('Id').As_('Id'))
+          .Add(TProjections.Prop('Status').As_('Status')))
+        .Where(Linq['Id']._In(Chunk))
         .ListValues;
       try
         for Row in Rows do
-          if not VarIsNull(Row.Values['ItemId']) then
-            Result.AddOrSetValue(Integer(Row.Values['ItemId']), True);
+          Result.AddOrSetValue(Integer(Row.Values['Id']),
+            THypothesisStatus(Integer(Row.Values['Status'])));
       finally
         Rows.Free;
       end;
@@ -231,6 +228,68 @@ begin
   except
     Result.Free;
     raise;
+  end;
+end;
+
+// Projections of ItemId and HypothesisId, with the Run-role filter in the
+// query: no THypothesisRun entity is hydrated or attached to AManager's
+// identity map (the item tree calls this on the shared desktop manager on
+// every fill), and a projection is fresh by construction, so no .Refreshing
+// is needed. The status of each hypothesis is read the same way.
+function RunItemIds(AManager: TObjectManager;
+  const AItemIds: TArray<Integer>): TDictionary<Integer, Boolean>;
+var
+  Chunk: TArray<Variant>;
+  Rows: TObjectList<TCriteriaResult>;
+  Row: TCriteriaResult;
+  Pairs: TList<TPair<Integer, Integer>>;
+  HypIds: TDictionary<Integer, Boolean>;
+  Statuses: TDictionary<Integer, THypothesisStatus>;
+  Pair: TPair<Integer, Integer>;
+  Status: THypothesisStatus;
+begin
+  Result := TDictionary<Integer, Boolean>.Create;
+  if Length(AItemIds) = 0 then
+    Exit;
+  Pairs := TList<TPair<Integer, Integer>>.Create;
+  HypIds := TDictionary<Integer, Boolean>.Create;
+  Statuses := nil;
+  try
+    try
+      for Chunk in IdChunks(AItemIds) do
+      begin
+        Rows := AManager.Find<THypothesisRun>
+          .Select(TProjections.ProjectionList
+            .Add(TProjections.Prop('ItemId').As_('ItemId'))
+            .Add(TProjections.Prop('HypothesisId').As_('HypothesisId')))
+          .Where(Linq['ItemId']._In(Chunk) and (Linq['Role'] = Ord(hrrRun)))
+          .ListValues;
+        try
+          for Row in Rows do
+            if not VarIsNull(Row.Values['ItemId']) and
+               not VarIsNull(Row.Values['HypothesisId']) then
+            begin
+              Pairs.Add(TPair<Integer, Integer>.Create(
+                Integer(Row.Values['ItemId']), Integer(Row.Values['HypothesisId'])));
+              HypIds.AddOrSetValue(Integer(Row.Values['HypothesisId']), True);
+            end;
+        finally
+          Rows.Free;
+        end;
+      end;
+      Statuses := HypothesisStatuses(AManager, HypIds.Keys.ToArray);
+      for Pair in Pairs do
+        if Statuses.TryGetValue(Pair.Value, Status) and
+           not (Status in FinalStatuses) then
+          Result.AddOrSetValue(Pair.Key, True);
+    except
+      Result.Free;
+      raise;
+    end;
+  finally
+    Statuses.Free;
+    HypIds.Free;
+    Pairs.Free;
   end;
 end;
 
@@ -376,13 +435,22 @@ var
   B: THypProjectBadge;
   S: THypothesisSummary;
   Pending: TList<Integer>;
+  Live: TArray<Variant>;
+  St: THypothesisStatus;
 begin
   Result := TDictionary<Integer, THypProjectBadge>.Create;
   try
+    for St := Low(THypothesisStatus) to High(THypothesisStatus) do
+      if not (St in FinalStatuses) then
+      begin
+        SetLength(Live, Length(Live) + 1);
+        Live[High(Live)] := Ord(St);
+      end;
     Rows := AManager.Find<THypothesis>
       .Select(TProjections.ProjectionList
         .Add(TProjections.Group('ProjectId').As_('ProjectId'))
         .Add(TProjections.Count('Id').As_('N')))
+      .Where(Linq['Status']._In(Live))
       .ListValues;
     try
       for Row in Rows do

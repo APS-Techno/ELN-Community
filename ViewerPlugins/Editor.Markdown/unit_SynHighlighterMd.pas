@@ -51,6 +51,7 @@ interface
 uses
   System.SysUtils, System.Classes,
   Vcl.Graphics,
+  SynFunc,
   SynEditTypes,
   SynEditHighlighter;
 
@@ -102,7 +103,7 @@ type
 
     function GetDefaultAttribute(Index: Integer): TSynHighlighterAttributes; override;
     function GetTokenAttribute: TSynHighlighterAttributes; override;
-    function GetTokenKind: Integer; override;
+    function GetTokenKind: TSynNativeInt; override;
     function GetEol: Boolean; override;
     procedure Next; override;
 
@@ -222,7 +223,7 @@ begin
   end;
 end;
 
-function TSynMarkdownSyn.GetTokenKind: Integer;
+function TSynMarkdownSyn.GetTokenKind: TSynNativeInt;
 begin
   Result := Ord(FTokenID);
 end;

@@ -207,7 +207,7 @@ object frameDepositionViewer: TframeDepositionViewer
             end>
           Highlighter = Syn
           ReadOnly = True
-          SelectedColor.Alpha = 0.400000005960464500
+          SelectedColor.Opacity = 102
         end
       end
       object CardPressure: TCard

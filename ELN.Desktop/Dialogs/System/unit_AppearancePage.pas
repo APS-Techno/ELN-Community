@@ -18,8 +18,10 @@ type
     FOnChange: TProc;
     FScale, FSpacing, FTint: TComboBox;
     FColors: TListBox;
+    FSelfReview: Boolean;
     FColorDlg: TColorDialog;
     function S(V: Integer): Integer;
+    function ColorCaption(I: Integer): string;
     function AddCombo(const ACaption: string; ATop: Integer;
       const AItems: array of string; AIndex: Integer): TComboBox;
     function AddButton(AParent: TWinControl; const ACaption: string;
@@ -45,6 +47,9 @@ type
 
 implementation
 
+uses
+  unit_DataModel, unit_Hypothesis, unit_HypothesisLabels;
+
 const
   GROUP_ROW = -1;   
 
@@ -64,6 +69,8 @@ begin
   FTab := ATab;
   FOnChange := AOnChange;
   FSnapshot := TTreeAppearance.Create;
+  FSelfReview := Assigned(Model) and
+    HypSelfReview(Model.Manager, Model.User, Model.Access);
   FSnapshot.Assign(Appearance);
 
   SetLength(Scales, Length(TREE_SCALES));
@@ -164,6 +171,14 @@ begin
   Result.SetBounds(S(12), S(ATop), S(100), S(25));
 end;
 
+function TAppearancePage.ColorCaption(I: Integer): string;
+begin
+  if TREE_COLORS[I].Group = tcgHypotheses then
+    Result := HypStatusLabel(THypothesisStatus(I - TC_HYP_FIRST), FSelfReview)
+  else
+    Result := TREE_COLORS[I].Caption;
+end;
+
 procedure TAppearancePage.FillColors;
 var
   G: TTreeColorGroup;
@@ -177,7 +192,7 @@ begin
       FColors.Items.AddObject(TREE_COLOR_GROUP_NAMES[G], TObject(0));
       for I := 0 to TREE_COLOR_COUNT - 1 do
         if TREE_COLORS[I].Group = G then
-          FColors.Items.AddObject(TREE_COLORS[I].Caption, TObject(NativeInt(I + 1)));
+          FColors.Items.AddObject(ColorCaption(I), TObject(NativeInt(I + 1)));
     end;
   finally
     FColors.Items.EndUpdate;
@@ -246,7 +261,7 @@ begin
   C.Pen.Color := clGray;
   C.Rectangle(Swatch);
   C.Brush.Style := bsClear;
-  Text := TREE_COLORS[I].Caption;
+  Text := ColorCaption(I);
   if Appearance.IsCustom(I) then
     Text := Text + '   (custom)';
   C.TextOut(Swatch.Right + S(8), Y, Text);

@@ -7,7 +7,8 @@ uses
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls,
   RzPanel, RzCommon,
   Aurelius.Engine.ObjectManager,
-  unit_SeriesTable;
+  unit_SeriesTable,
+  unit_SeriesTaguchi;
 
 type
   TdlgSeriesPlan = class(TForm)
@@ -28,6 +29,8 @@ type
     btnFactorRemove: TButton;
     lvFactors: TListView;
     pnlLevels: TRzPanel;
+    lblDesign: TLabel;
+    cbDesign: TComboBox;
     lblLevelsHint: TLabel;
     lblLevelsA: TLabel;
     edLevelsA: TEdit;
@@ -56,11 +59,15 @@ type
     procedure ListDblClick(Sender: TObject);
     procedure ListSelectItem(Sender: TObject; Item: TListItem; Selected: Boolean);
     procedure btnOKClick(Sender: TObject);
+    procedure cbDesignChange(Sender: TObject);
+    procedure LevelsEditChange(Sender: TObject);
   private
     FManager: TObjectManager;
     FProjectId: Integer;
     FHasPoints: Boolean;
     FPlan: TSeriesPlan;
+    FLevels: TArray<string>;
+    FFilling: Boolean;
     FFolderIds: TList<Integer>;
     function TypeText(AValueTypeId: Integer; const AEntryLabel: string): string;
     function FactorUnits: TArray<string>;
@@ -72,13 +79,18 @@ type
     procedure FillLists;
     procedure UpdateButtons;
     procedure UpdateLevelsUi;
+    function Design: TSeriesPointDesign;
+    function DesignApplies: Boolean;
+    function LevelAt(AIndex: Integer): string;
+    procedure PullLevelEdits;
     function LevelsText: string;
     function CheckInput: Boolean;
   public
     destructor Destroy; override;
     class function Execute(AManager: TObjectManager; AProjectId: Integer;
       var ATitle, APurpose: string; var APlan: TSeriesPlan;
-      var ALevelsText: string; AHasPoints: Boolean): Boolean; static;
+      var ALevelsText: string; var ADesign: TSeriesPointDesign;
+      AHasPoints: Boolean): Boolean; static;
   end;
 
 implementation
@@ -97,7 +109,7 @@ const
   KIND_FIXED = 1;
   KIND_RESPONSE = 2;
   MAX_FOLDER_DEPTH = 32;
-  LEVELS_PANEL_BASE = 46;
+  LEVELS_PANEL_BASE = 111;
   LEVELS_ROW_HEIGHT = 50;
 
 destructor TdlgSeriesPlan.Destroy;
@@ -236,7 +248,10 @@ var
   F: TSeriesFactorSpec;
   X: TSeriesFixedSpec;
   R: TSeriesResponseSpec;
+  I: Integer;
 begin
+  SetLength(FLevels, Length(FPlan.Factors));
+  FFilling := True;
   lvFactors.Items.BeginUpdate;
   lvFixed.Items.BeginUpdate;
   lvResponses.Items.BeginUpdate;
@@ -244,12 +259,14 @@ begin
     lvFactors.Items.Clear;
     lvFixed.Items.Clear;
     lvResponses.Items.Clear;
-    for F in FPlan.Factors do
+    for I := 0 to High(FPlan.Factors) do
     begin
+      F := FPlan.Factors[I];
       Item := lvFactors.Items.Add;
       Item.Caption := TypeText(F.ValueTypeId, '');
       Item.SubItems.Add(F.EntryLabel);
       Item.SubItems.Add(RangeText(F));
+      Item.SubItems.Add(FLevels[I]);
     end;
     for X in FPlan.Fixed do
     begin
@@ -268,10 +285,13 @@ begin
       Item.Caption := TypeText(R.ValueTypeId, '');
       Item.SubItems.Add(R.EntryLabel);
     end;
+    edLevelsA.Text := LevelAt(0);
+    edLevelsB.Text := LevelAt(1);
   finally
     lvResponses.Items.EndUpdate;
     lvFixed.Items.EndUpdate;
     lvFactors.Items.EndUpdate;
+    FFilling := False;
   end;
   UpdateButtons;
   UpdateLevelsUi;
@@ -282,7 +302,7 @@ var
   FactorsEditable: Boolean;
 begin
   FactorsEditable := not FHasPoints;
-  btnFactorAdd.Enabled := FactorsEditable and (Length(FPlan.Factors) < 2);
+  btnFactorAdd.Enabled := FactorsEditable and (Length(FPlan.Factors) < MAX_SERIES_FACTORS);
   btnFactorEdit.Enabled := lvFactors.ItemIndex >= 0;
   btnFactorRemove.Enabled := FactorsEditable and (lvFactors.ItemIndex >= 0);
   lblFactorNote.Visible := FHasPoints;
@@ -292,47 +312,105 @@ begin
   btnResponseRemove.Enabled := lvResponses.ItemIndex >= 0;
 end;
 
-procedure TdlgSeriesPlan.UpdateLevelsUi;
+function TdlgSeriesPlan.Design: TSeriesPointDesign;
+begin
+  if cbDesign.ItemIndex < 0 then
+    Result := spdGrid
+  else
+    Result := TSeriesPointDesign(cbDesign.ItemIndex);
+end;
+
+function TdlgSeriesPlan.DesignApplies: Boolean;
+begin
+  Result := (Length(FPlan.Factors) > 0)
+    and (not FHasPoints or (Length(FPlan.Factors) = 2));
+end;
+
+function TdlgSeriesPlan.LevelAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex <= High(FLevels)) then
+    Result := FLevels[AIndex]
+  else
+    Result := '';
+end;
+
+procedure TdlgSeriesPlan.PullLevelEdits;
 var
-  Count: Integer;
-  Names: array[0..1] of string;
   I: Integer;
 begin
-  Count := 0;
+  if edLevelsA.Visible and (Length(FLevels) > 0) then
+    FLevels[0] := edLevelsA.Text;
+  if edLevelsB.Visible and (Length(FLevels) > 1) then
+    FLevels[1] := edLevelsB.Text;
+  for I := 0 to lvFactors.Items.Count - 1 do
+    if lvFactors.Items[I].SubItems.Count > 2 then
+      lvFactors.Items[I].SubItems[2] := LevelAt(I);
+end;
+
+procedure TdlgSeriesPlan.LevelsEditChange(Sender: TObject);
+begin
+  if not FFilling then
+    PullLevelEdits;
+end;
+
+procedure TdlgSeriesPlan.cbDesignChange(Sender: TObject);
+begin
+  if not FFilling then
+    UpdateLevelsUi;
+end;
+
+procedure TdlgSeriesPlan.UpdateLevelsUi;
+var
+  Count, Edits, I: Integer;
+  Names: array[0..1] of string;
+  Points: TArray<TSeriesPoint>;
+  Summary, Error: string;
+begin
+  Count := Length(FPlan.Factors);
+  Edits := 0;
   for I := 0 to High(FPlan.Factors) do
     if I <= 1 then
       Names[I] := TypeText(FPlan.Factors[I].ValueTypeId, FPlan.Factors[I].EntryLabel);
-  case Length(FPlan.Factors) of
-    0:
-      lblLevelsHint.Caption := 'Add a factor to enter its levels.';
-    1:
-      if FHasPoints then
-        lblLevelsHint.Caption := 'This series has points. Use Add point... in the ' +
-          'series view to add more.'
-      else
-      begin
-        Count := 1;
-        lblLevelsHint.Caption := 'Levels make one point each. Separate them with ' +
-          'semicolons, for example 100; 200; 300.';
-      end;
-    2:
-      begin
-        Count := 2;
-        lblLevelsHint.Caption := 'Fill grid: enter the levels of each factor. ' +
-          'Every combination becomes a point. Combinations that already exist are skipped.';
-      end;
+  cbDesign.Enabled := DesignApplies;
+  if Count = 0 then
+    lblLevelsHint.Caption := 'Add a factor to enter its levels.'
+  else if not DesignApplies then
+    lblLevelsHint.Caption := 'This series has points. Use Add point... in the ' +
+      'series view to add more.'
+  else if Design = spdNone then
+    lblLevelsHint.Caption := NO_INITIAL_POINTS_TEXT
+  else if Count = 1 then
+  begin
+    Edits := 1;
+    lblLevelsHint.Caption := 'Levels make one point each. Separate them with ' +
+      'semicolons, for example 100; 200; 300.';
+  end
+  else if Count = 2 then
+  begin
+    Edits := 2;
+    if Design = spdTaguchi then
+      lblLevelsHint.Caption := 'Taguchi array: enter the levels of each factor. ' +
+        'The array selects the combinations. Points that already exist are skipped.'
+    else
+      lblLevelsHint.Caption := 'Fill grid: enter the levels of each factor. ' +
+        'Every combination becomes a point. Combinations that already exist are skipped.';
+  end
+  else if not BuildSeriesPoints(Design, JoinLevelLists(FLevels), FactorUnits, nil,
+    FormatSettings, Points, Summary, Error) then
+    lblLevelsHint.Caption := Error
+  else if Summary = '' then
+    lblLevelsHint.Caption := 'Click Edit... on each factor to enter its levels.'
   else
-    lblLevelsHint.Caption := 'Use Add point... in the series view to add points.';
-  end;
+    lblLevelsHint.Caption := Summary;
   lblLevelsA.Caption := 'Levels of ' + Names[0];
   lblLevelsB.Caption := 'Levels of ' + Names[1];
   pnlLevels.DisableAlign;
   try
-    pnlLevels.Height := LEVELS_PANEL_BASE + Count * LEVELS_ROW_HEIGHT;
-    lblLevelsA.Visible := Count >= 1;
-    edLevelsA.Visible := Count >= 1;
-    lblLevelsB.Visible := Count >= 2;
-    edLevelsB.Visible := Count >= 2;
+    pnlLevels.Height := LEVELS_PANEL_BASE + Edits * LEVELS_ROW_HEIGHT;
+    lblLevelsA.Visible := Edits >= 1;
+    edLevelsA.Visible := Edits >= 1;
+    lblLevelsB.Visible := Edits >= 2;
+    edLevelsB.Visible := Edits >= 2;
     lblLevelsA.Top := lblLevelsHint.BoundsRect.Bottom + 1;
     edLevelsA.Top := lblLevelsA.BoundsRect.Bottom + 1;
     lblLevelsB.Top := edLevelsA.BoundsRect.Bottom + 1;
@@ -344,16 +422,10 @@ end;
 
 function TdlgSeriesPlan.LevelsText: string;
 begin
-  case Length(FPlan.Factors) of
-    1:
-      if FHasPoints then
-        Result := ''
-      else
-        Result := edLevelsA.Text;
-    2: Result := JoinLevelLists([edLevelsA.Text, edLevelsB.Text]);
+  if DesignApplies then
+    Result := JoinLevelLists(FLevels)
   else
     Result := '';
-  end;
 end;
 
 procedure TdlgSeriesPlan.ListSelectItem(Sender: TObject; Item: TListItem;
@@ -373,17 +445,24 @@ var
   Factor: TSeriesFactorSpec;
   Fixed: TSeriesFixedSpec;
   Response: TSeriesResponseSpec;
+  Levels: string;
 begin
   Kind := (Sender as TComponent).Tag;
   case Kind of
     KIND_FACTOR:
       begin
-        if FHasPoints or (Length(FPlan.Factors) >= 2) then
+        if FHasPoints or (Length(FPlan.Factors) >= MAX_SERIES_FACTORS) then
           Exit;
         Factor := Default(TSeriesFactorSpec);
+        Levels := '';
         if TdlgSeriesPlanEntry.ExecuteFactor(FManager, UsedTypeIds(Kind, -1), False,
-          Factor) then
+          Factor, Levels) then
+        begin
           FPlan.Factors := FPlan.Factors + [Factor];
+          FLevels := FLevels + [Levels];
+          if (Length(FPlan.Factors) = 3) and (Design = spdGrid) then
+            cbDesign.ItemIndex := Ord(spdTaguchi);
+        end;
       end;
     KIND_FIXED:
       begin
@@ -412,7 +491,7 @@ begin
   case Kind of
     KIND_FACTOR:
       TdlgSeriesPlanEntry.ExecuteFactor(FManager, UsedTypeIds(Kind, Index),
-        FHasPoints, FPlan.Factors[Index]);
+        FHasPoints, FPlan.Factors[Index], FLevels[Index]);
     KIND_FIXED:
       TdlgSeriesPlanEntry.ExecuteFixed(FManager, UsedTypeIds(Kind, Index),
         FPlan.Fixed[Index]);
@@ -439,6 +518,7 @@ begin
         if FHasPoints then
           Exit;
         Delete(FPlan.Factors, Index, 1);
+        Delete(FLevels, Index, 1);
       end;
     KIND_FIXED: Delete(FPlan.Fixed, Index, 1);
   else
@@ -450,7 +530,7 @@ end;
 function TdlgSeriesPlan.CheckInput: Boolean;
 var
   Points: TArray<TSeriesPoint>;
-  Error: string;
+  Summary, Error: string;
   Title: string;
 begin
   Result := False;
@@ -461,8 +541,8 @@ begin
     edTitle.SetFocus;
     Exit;
   end;
-  if not BuildPlanPoints(LevelsText, FactorUnits, nil, FormatSettings,
-    Points, Error) then
+  if not BuildSeriesPoints(Design, LevelsText, FactorUnits, nil, FormatSettings,
+    Points, Summary, Error) then
   begin
     MessageDlg(Error, mtWarning, [mbOK], 0);
     if edLevelsA.Visible then
@@ -480,10 +560,10 @@ end;
 
 class function TdlgSeriesPlan.Execute(AManager: TObjectManager;
   AProjectId: Integer; var ATitle, APurpose: string; var APlan: TSeriesPlan;
-  var ALevelsText: string; AHasPoints: Boolean): Boolean;
+  var ALevelsText: string; var ADesign: TSeriesPointDesign;
+  AHasPoints: Boolean): Boolean;
 var
   Dlg: TdlgSeriesPlan;
-  Segments: TArray<string>;
 begin
   Dlg := TdlgSeriesPlan.Create(Application);
   try
@@ -491,14 +571,11 @@ begin
     Dlg.FProjectId := AProjectId;
     Dlg.FHasPoints := AHasPoints;
     Dlg.FPlan := APlan;
+    Dlg.FLevels := ALevelsText.Split([LEVEL_LIST_SEPARATOR]);
     Dlg.edTitle.Text := ATitle;
     Dlg.memPurpose.Text := APurpose;
     Dlg.LoadFolders(APlan.TargetFolderId);
-    Segments := ALevelsText.Split([LEVEL_LIST_SEPARATOR]);
-    if Length(Segments) > 0 then
-      Dlg.edLevelsA.Text := Segments[0];
-    if Length(Segments) > 1 then
-      Dlg.edLevelsB.Text := Segments[1];
+    Dlg.cbDesign.ItemIndex := Ord(ADesign);
     Dlg.FillLists;
     Result := Dlg.ShowModal = mrOk;
     if Result then
@@ -508,6 +585,7 @@ begin
       APlan := Dlg.FPlan;
       APlan.TargetFolderId := Dlg.FFolderIds[Dlg.cbFolder.ItemIndex];
       ALevelsText := Dlg.LevelsText;
+      ADesign := Dlg.Design;
     end;
   finally
     Dlg.Free;

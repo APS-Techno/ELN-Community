@@ -57,6 +57,7 @@ uses
   unit_UsersHistory,
   unit_UserTreeState,
   unit_ValueType,
+  unit_ValueHistory,
   unit_ReaderValueMapping,
   unit_ViewerState;
 
@@ -103,6 +104,7 @@ begin
     TUsersHistory,
     TUserTreeState,
     TValueType,
+    TValueHistory,
     TReaderValueMapping,
     TViewerState
   ];

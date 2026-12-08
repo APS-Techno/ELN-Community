@@ -162,6 +162,8 @@ type
     // Reuse per-request eligibility to avoid parsing the policy again.
     class function AllowedGateTargetsFor(AGates: TGateEligibility;
       H: THypothesis): TArray<THypothesisStatus>; overload; static;
+    class function GateReasonFor(AGates: TGateEligibility;
+      H: THypothesis): string; static;
     // Recomputes the seal from the committed runs/evidence (RunsOf/EvidenceOf
     // refresh) and compares it with H.ContentHash. hssNone unless Accepted;
     // an Accepted node with an empty ContentHash is hssTampered.
@@ -173,6 +175,9 @@ type
       AKeyValueTypeId: Integer): THypothesis;
     procedure UpdateProposed(AUser: TUser; AId, AExpectedVersion: Integer;
       const ATitle, AStatement, AChange: string; AKeyValueTypeId: Integer);
+    function IsPlannedValue(AValueId: Integer): Boolean;
+    function AttachedRootOf(AId, AItemId: Integer): Integer;
+    procedure MakeRun(AUser: TUser; AId, AItemId: Integer);
     function AttachRun(AUser: TUser; AId, AItemId: Integer;
       ARole: THypothesisRunRole): THypothesisRun;
     procedure DetachRun(AUser: TUser; AId, AItemId: Integer);
@@ -440,6 +445,22 @@ begin
   finally
     L.Free;
   end;
+end;
+
+class function THypothesisModel.GateReasonFor(AGates: TGateEligibility;
+  H: THypothesis): string;
+var
+  Gate: THypothesisGate;
+begin
+  Result := '';
+  case H.Status of
+    hsProposed: Gate := hgApproveProposals;
+    hsInReview: Gate := hgAcceptConclusions;
+  else
+    Exit;
+  end;
+  if AGates.CanPassGate(H.ProjectId, H.CreatedBy, Gate, Result) then
+    Result := '';
 end;
 
 class function THypothesisModel.SealStateOf(AManager: TObjectManager;
@@ -712,7 +733,7 @@ begin
         'Runs and evidence can only change while the hypothesis is Approved.');
     ItemProjectId := LiveItemProjectId(AItemId);
     if (ARole = hrrRun) and (ItemProjectId <> H.ProjectId) then
-      raise EHypothesisError.Create(hrNotAllowed,
+      raise EHypothesisError.Create(hrRunOtherProject,
         'A Run item must belong to the hypothesis''s project; attach it as a Reference instead.');
     if ARole = hrrReference then
       RequireRead(AUser, ItemProjectId);
@@ -742,6 +763,107 @@ begin
     on E: Exception do
     begin
       Discard(Result);
+      UnwindFailedWrite(FManager, Trans, H, E);
+      raise;
+    end;
+  end;
+end;
+
+function THypothesisModel.AttachedRootOf(AId, AItemId: Integer): Integer;
+var
+  Attached: TDictionary<Integer, Boolean>;
+  Visited: TDictionary<Integer, Boolean>;
+  R: THypothesisRun;
+  Rows: TObjectList<TCriteriaResult>;
+  Current: Integer;
+begin
+  Result := 0;
+  Attached := TDictionary<Integer, Boolean>.Create;
+  Visited := TDictionary<Integer, Boolean>.Create;
+  try
+    for R in RunsOf(FManager, AId) do
+      Attached.AddOrSetValue(R.ItemId, True);
+    Current := AItemId;
+    while (Current <> 0) and not Visited.ContainsKey(Current) do
+    begin
+      Visited.Add(Current, True);
+      Rows := FManager.Find<TItem>
+        .Select(TProjections.ProjectionList
+          .Add(TProjections.Prop('ParentID').As_('ParentId'))
+          .Add(TProjections.Prop('IsDeleted').As_('IsDeleted')))
+        .Where(Linq['Id'] = Current)
+        .ListValues;
+      try
+        if (Rows.Count = 0) or Boolean(Rows[0].Values['IsDeleted']) then
+          Exit(0);
+        if Attached.ContainsKey(Current) then
+          Exit(Current);
+        Current := Integer(Rows[0].Values['ParentId']);
+      finally
+        Rows.Free;
+      end;
+    end;
+  finally
+    Visited.Free;
+    Attached.Free;
+  end;
+end;
+
+function THypothesisModel.IsPlannedValue(AValueId: Integer): Boolean;
+var
+  Rows: TObjectList<TCriteriaResult>;
+  Kind: Variant;
+begin
+  Rows := FManager.Find<TValue>
+    .Select(TProjections.ProjectionList
+      .Add(TProjections.Prop('SourceKind').As_('SourceKind')))
+    .Where(Linq['Id'] = AValueId)
+    .ListValues;
+  try
+    Result := False;
+    if Rows.Count = 0 then
+      Exit;
+    Kind := Rows[0].Values['SourceKind'];
+    Result := (not VarIsNull(Kind)) and (Integer(Kind) = Ord(vskPlanned));
+  finally
+    Rows.Free;
+  end;
+end;
+
+procedure THypothesisModel.MakeRun(AUser: TUser; AId, AItemId: Integer);
+var
+  H: THypothesis;
+  L: TList<THypothesisRun>;
+  Trans: IDBTransaction;
+begin
+  H := nil;
+  Trans := FManager.Connection.BeginTransaction;
+  try
+    H := Load(FManager, AId);
+    RequireWrite(AUser, H.ProjectId);
+    if not CanChangeRunsOrEvidence(H.Status) then
+      raise EHypothesisError.Create(hrLocked,
+        'Runs and evidence can only change while the hypothesis is Approved.');
+    L := FManager.Find<THypothesisRun>
+      .Where((Linq['HypothesisId'] = AId) and (Linq['ItemId'] = AItemId)).List;
+    try
+      if (L.Count = 0) or (L[0].Role <> hrrReference) then
+        raise EHypothesisNotFound.CreateFmt('Item %d is not attached as a Reference.', [AItemId]);
+      if LiveItemProjectId(AItemId) <> H.ProjectId then
+        raise EHypothesisError.Create(hrRunOtherProject,
+          'A Run item must belong to the hypothesis''s project; attach it as a Reference instead.');
+      L[0].Role := hrrRun;
+    finally
+      L.Free;
+    end;
+    H.MarkModified(UTCNow);
+    FManager.Flush;
+    RecordAudit(FManager, aetHypothesis, H.Id, aoUpdate, AUser.Id,
+      Format('Changed item %d from Reference to Run', [AItemId]));
+    Trans.Commit;
+  except
+    on E: Exception do
+    begin
       UnwindFailedWrite(FManager, Trans, H, E);
       raise;
     end;
@@ -819,6 +941,10 @@ begin
     if Length(ANote) > MAX_NOTE then
       raise EHypothesisError.Create(hrNotAllowed, 'The note is longer than 500 characters.');
     RequireRead(AUser, LiveItemProjectId(AItemId));
+    if AttachedRootOf(AId, AItemId) = 0 then
+      raise EHypothesisError.Create(hrNotCitable, '');
+    if (AValueId <> 0) and IsPlannedValue(AValueId) then
+      raise EHypothesisError.Create(hrPlannedValue, '');
 
     Result := THypothesisEvidence.Create;
     Result.HypothesisId := AId;
@@ -1000,22 +1126,28 @@ const
 type
   TValueKey = TPair<Integer, Integer>;
 
+  TKeyValueEntry = record
+    ValueId: Integer;
+    V: Double;
+  end;
+
   // Batch facts by IN_CHUNK rather than query per node. Refresh run entities;
   // project counts and values to bypass stale session identity-map copies.
   THypListFacts = class
   private
     FRuns: TObjectDictionary<Integer, TList<THypothesisRun>>;  // lists do not own the runs
     FEvidence: TDictionary<Integer, Integer>;
-    FValues: TObjectDictionary<TValueKey, TList<Double>>;
+    FValues: TObjectDictionary<TValueKey, TList<TKeyValueEntry>>;
   public
     constructor Create;
     destructor Destroy; override;
     procedure LoadRunsAndEvidence(AManager: TObjectManager; const AIds: TArray<Integer>);
     procedure SetRuns(AHypId: Integer; const ARuns: TArray<THypothesisRun>);
-    // The values of each node's key-value type over its Run items, for
-    // every node in AHyps. Call once the runs are known. Only items whose
-    // CURRENT project AUser can read and AScope allows count: a run moved
-    // out of reach is redacted, so its values must not leak through n/mean.
+    // The key-value type's values over each node's Run items and their live
+    // descendants, without Planned values, for every node in AHyps. Call once
+    // the runs are known. Only items whose CURRENT project AUser can read and
+    // AScope allows count: a run moved out of reach is redacted, so its
+    // values must not leak through n/mean.
     procedure LoadKeyValues(AManager: TObjectManager; const AHyps: TArray<THypothesis>;
       AUser: TUser; const AScope: TArray<Integer>; const AAccess: IProjectAccessPolicy);
     function RunsOf(AHypId: Integer): TArray<THypothesisRun>;
@@ -1187,7 +1319,7 @@ begin
   inherited Create;
   FRuns := TObjectDictionary<Integer, TList<THypothesisRun>>.Create([doOwnsValues]);
   FEvidence := TDictionary<Integer, Integer>.Create;
-  FValues := TObjectDictionary<TValueKey, TList<Double>>.Create([doOwnsValues]);
+  FValues := TObjectDictionary<TValueKey, TList<TKeyValueEntry>>.Create([doOwnsValues]);
 end;
 
 destructor THypListFacts.Destroy;
@@ -1257,25 +1389,126 @@ begin
   end;
 end;
 
+function LiveItemIds(AManager: TObjectManager;
+  const AIds: TArray<Integer>): TDictionary<Integer, Boolean>;
+var
+  Chunk: TArray<Variant>;
+  Rows: TObjectList<TCriteriaResult>;
+  Row: TCriteriaResult;
+begin
+  Result := TDictionary<Integer, Boolean>.Create;
+  try
+    for Chunk in IdChunks(AIds) do
+    begin
+      Rows := AManager.Find<TItem>
+        .Select(TProjections.ProjectionList
+          .Add(TProjections.Prop('Id').As_('Id')))
+        .Where(Linq['Id']._In(Chunk) and (Linq['IsDeleted'] = False))
+        .ListValues;
+      try
+        for Row in Rows do
+          Result.AddOrSetValue(Integer(Row.Values['Id']), True);
+      finally
+        Rows.Free;
+      end;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+// ASeen also stops a parent cycle.
+procedure WalkLiveChildren(AManager: TObjectManager; const ARoots: TArray<Integer>;
+  AChildren: TObjectDictionary<Integer, TList<Integer>>;
+  ASeen: TDictionary<Integer, Boolean>);
+var
+  Frontier, Next: TList<Integer>;
+  Chunk: TArray<Variant>;
+  Rows: TObjectList<TCriteriaResult>;
+  Row: TCriteriaResult;
+  Kids: TList<Integer>;
+  Root, Pid, Cid: Integer;
+begin
+  Frontier := TList<Integer>.Create;
+  Next := TList<Integer>.Create;
+  try
+    for Root in ARoots do
+      if not ASeen.ContainsKey(Root) then
+      begin
+        ASeen.Add(Root, True);
+        Frontier.Add(Root);
+      end;
+    while Frontier.Count > 0 do
+    begin
+      Next.Clear;
+      for Chunk in IdChunks(Frontier.ToArray) do
+      begin
+        Rows := AManager.Find<TItem>
+          .Select(TProjections.ProjectionList
+            .Add(TProjections.Prop('Id').As_('Id'))
+            .Add(TProjections.Prop('ParentID').As_('ParentId')))
+          .Where(Linq['ParentID']._In(Chunk) and (Linq['IsDeleted'] = False))
+          .ListValues;
+        try
+          for Row in Rows do
+          begin
+            Pid := Integer(Row.Values['ParentId']);
+            Cid := Integer(Row.Values['Id']);
+            if not AChildren.TryGetValue(Pid, Kids) then
+            begin
+              Kids := TList<Integer>.Create;
+              AChildren.Add(Pid, Kids);
+            end;
+            Kids.Add(Cid);
+            if not ASeen.ContainsKey(Cid) then
+            begin
+              ASeen.Add(Cid, True);
+              Next.Add(Cid);
+            end;
+          end;
+        finally
+          Rows.Free;
+        end;
+      end;
+      Frontier.Clear;
+      Frontier.AddRange(Next);
+    end;
+  finally
+    Next.Free;
+    Frontier.Free;
+  end;
+end;
+
 procedure THypListFacts.LoadKeyValues(AManager: TObjectManager;
   const AHyps: TArray<THypothesis>; AUser: TUser; const AScope: TArray<Integer>;
   const AAccess: IProjectAccessPolicy);
 var
   H: THypothesis;
   R: THypothesisRun;
-  Items, Types, Readable: TDictionary<Integer, Boolean>;
+  Items, Types, Readable, Seen, LiveRoots, Visited: TDictionary<Integer, Boolean>;
+  Children: TObjectDictionary<Integer, TList<Integer>>;
+  PerItem: TObjectDictionary<TValueKey, TList<TKeyValueEntry>>;
   TypeIds: TArray<Variant>;
-  T, I, Pid: Integer;
+  T, I, Pid, Root, Node, Kid: Integer;
   Ok: Boolean;
   Chunk: TArray<Variant>;
   Rows: TObjectList<TCriteriaResult>;
   Row: TCriteriaResult;
   Key: TValueKey;
-  L: TList<Double>;
+  L, Dest: TList<TKeyValueEntry>;
+  Kids: TList<Integer>;
+  Stack: TList<Integer>;
+  Kind: Variant;
+  Entry: TKeyValueEntry;
 begin
   Items := TDictionary<Integer, Boolean>.Create;
   Types := TDictionary<Integer, Boolean>.Create;
   Readable := TDictionary<Integer, Boolean>.Create;
+  Seen := TDictionary<Integer, Boolean>.Create;
+  Children := TObjectDictionary<Integer, TList<Integer>>.Create([doOwnsValues]);
+  PerItem := TObjectDictionary<TValueKey, TList<TKeyValueEntry>>.Create([doOwnsValues]);
+  LiveRoots := nil;
   try
     for H in AHyps do
     begin
@@ -1296,18 +1529,24 @@ begin
       Inc(I);
     end;
 
-    for Chunk in IdChunks(Items.Keys.ToArray) do
+    LiveRoots := LiveItemIds(AManager, Items.Keys.ToArray);
+    WalkLiveChildren(AManager, Items.Keys.ToArray, Children, Seen);
+
+    for Chunk in IdChunks(Seen.Keys.ToArray) do
     begin
       // The join on the item drops the values of a missing or soft-deleted
-      // item, which the per-run read skipped too. Ordered by Id: the
-      // per-item read this replaces returned an item's values in row order.
+      // item. Ordered by Id: the per-item read this replaces returned an
+      // item's values in row order. A NULL source kind reads as Unknown,
+      // the same rule as TValue.EffectiveSourceKind.
       Rows := AManager.Find<TValue>
         .CreateAlias('Item', 'i')
         .CreateAlias('ValueType', 'vt')
         .Select(TProjections.ProjectionList
+          .Add(TProjections.Prop('Id').As_('ValueId'))
           .Add(TProjections.Prop('i.Id').As_('ItemId'))
           .Add(TProjections.Prop('i.ProjectID').As_('ProjectId'))
           .Add(TProjections.Prop('vt.Id').As_('TypeId'))
+          .Add(TProjections.Prop('SourceKind').As_('SourceKind'))
           .Add(TProjections.Prop('Value').As_('V')))
         .Where(Linq['i.Id']._In(Chunk) and Linq['vt.Id']._In(TypeIds) and
                (Linq['i.IsDeleted'] = False))
@@ -1316,6 +1555,9 @@ begin
       try
         for Row in Rows do
         begin
+          Kind := Row.Values['SourceKind'];
+          if (not VarIsNull(Kind)) and (Integer(Kind) = Ord(vskPlanned)) then
+            Continue;
           Pid := Integer(Row.Values['ProjectId']);
           if not Readable.TryGetValue(Pid, Ok) then
           begin
@@ -1326,18 +1568,64 @@ begin
           if not Ok then
             Continue;
           Key := TValueKey.Create(Integer(Row.Values['ItemId']), Integer(Row.Values['TypeId']));
-          if not FValues.TryGetValue(Key, L) then
+          if not PerItem.TryGetValue(Key, L) then
           begin
-            L := TList<Double>.Create;
-            FValues.Add(Key, L);
+            L := TList<TKeyValueEntry>.Create;
+            PerItem.Add(Key, L);
           end;
-          L.Add(Double(Row.Values['V']));
+          Entry.ValueId := Integer(Row.Values['ValueId']);
+          Entry.V := Double(Row.Values['V']);
+          L.Add(Entry);
         end;
       finally
         Rows.Free;
       end;
     end;
+
+    Stack := TList<Integer>.Create;
+    Visited := TDictionary<Integer, Boolean>.Create;
+    try
+      for Root in Items.Keys do
+      begin
+        if not LiveRoots.ContainsKey(Root) then
+          Continue;
+        Visited.Clear;
+        Stack.Clear;
+        Stack.Add(Root);
+        Visited.Add(Root, True);
+        while Stack.Count > 0 do
+        begin
+          Node := Stack[Stack.Count - 1];
+          Stack.Delete(Stack.Count - 1);
+          for T in Types.Keys do
+            if PerItem.TryGetValue(TValueKey.Create(Node, T), L) then
+            begin
+              Key := TValueKey.Create(Root, T);
+              if not FValues.TryGetValue(Key, Dest) then
+              begin
+                Dest := TList<TKeyValueEntry>.Create;
+                FValues.Add(Key, Dest);
+              end;
+              Dest.AddRange(L);
+            end;
+          if Children.TryGetValue(Node, Kids) then
+            for Kid in Kids do
+              if not Visited.ContainsKey(Kid) then
+              begin
+                Visited.Add(Kid, True);
+                Stack.Add(Kid);
+              end;
+        end;
+      end;
+    finally
+      Visited.Free;
+      Stack.Free;
+    end;
   finally
+    LiveRoots.Free;
+    PerItem.Free;
+    Children.Free;
+    Seen.Free;
     Readable.Free;
     Types.Free;
     Items.Free;
@@ -1364,35 +1652,45 @@ function THypListFacts.KeyValueOver(H: THypothesis;
   const ARuns: TArray<THypothesisRun>): TKeyValueSummary;
 var
   R: THypothesisRun;
-  L: TList<Double>;
-  V, Sum: Double;
+  L: TList<TKeyValueEntry>;
+  Counted: TDictionary<Integer, Boolean>;
+  E: TKeyValueEntry;
+  Sum: Double;
 begin
   Result := Default(TKeyValueSummary);
   if not H.KeyValueTypeId.HasValue then
     Exit;
   Sum := 0;
-  for R in ARuns do
-  begin
-    if R.Role <> hrrRun then
-      Continue;
-    // No entry: a missing or soft-deleted item, or no values of the type.
-    if not FValues.TryGetValue(TValueKey.Create(R.ItemId, H.KeyValueTypeId.Value), L) then
-      Continue;
-    for V in L do
+  Counted := TDictionary<Integer, Boolean>.Create;
+  try
+    for R in ARuns do
     begin
-      if Result.N = 0 then
+      if R.Role <> hrrRun then
+        Continue;
+      // No entry: a missing or soft-deleted item, or no values of the type.
+      if not FValues.TryGetValue(TValueKey.Create(R.ItemId, H.KeyValueTypeId.Value), L) then
+        Continue;
+      for E in L do
       begin
-        Result.Min := V;
-        Result.Max := V;
-      end
-      else
-      begin
-        if V < Result.Min then Result.Min := V;
-        if V > Result.Max then Result.Max := V;
+        if Counted.ContainsKey(E.ValueId) then
+          Continue;
+        Counted.Add(E.ValueId, True);
+        if Result.N = 0 then
+        begin
+          Result.Min := E.V;
+          Result.Max := E.V;
+        end
+        else
+        begin
+          if E.V < Result.Min then Result.Min := E.V;
+          if E.V > Result.Max then Result.Max := E.V;
+        end;
+        Sum := Sum + E.V;
+        Inc(Result.N);
       end;
-      Sum := Sum + V;
-      Inc(Result.N);
     end;
+  finally
+    Counted.Free;
   end;
   if Result.N > 0 then
     Result.Mean := Sum / Result.N;

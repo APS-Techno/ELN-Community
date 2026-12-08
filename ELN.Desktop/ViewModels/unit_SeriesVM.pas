@@ -10,6 +10,7 @@ uses
   unit_Series,
   unit_SeriesColumn,
   unit_SeriesTable,
+  unit_SeriesTaguchi,
   unit_SeriesModel,
   unit_SeriesExport,
   unit_ProjectAccessPolicy;
@@ -47,8 +48,8 @@ type
     procedure LoadSelected;
     function SlotLevels(ASlotId: Integer; out ALevels: TSeriesPoint): Boolean;
     function UnitsOf(const APlan: TSeriesPlan): TArray<string>;
-    function PointsFromText(const ALevelsText: string;
-      const APlan: TSeriesPlan; AKnown: Boolean): TArray<TSeriesPoint>;
+    function PointsFromText(const ALevelsText: string; const APlan: TSeriesPlan;
+      AKnown: Boolean; ADesign: TSeriesPointDesign): TArray<TSeriesPoint>;
     function RowHasRootPlanned(const ARow: TSeriesTableRow): Boolean;
   public
     constructor Create(AManager: TObjectManager; AUser: TUser;
@@ -60,9 +61,11 @@ type
     procedure Reload;
     procedure Select(AIndex: Integer);
     function NewSeries(const ATitle, APurpose: string; const APlan: TSeriesPlan;
-      const ALevelsText: string): Integer;
+      const ALevelsText: string; ADesign: TSeriesPointDesign = spdGrid): Integer;
     procedure SavePlan(const ATitle, APurpose: string; const APlan: TSeriesPlan;
-      const ALevelsText: string);
+      const ALevelsText: string; ADesign: TSeriesPointDesign = spdGrid);
+    function FactorEffects(AYColumn: Integer;
+      out ADeviatedCount: Integer): TArray<TSeriesFactorEffect>;
     function AddPoint(const ALevels: TSeriesPoint; const AReason: string): Integer;
     procedure Start;
     procedure ChangeStatus(ANew: TSeriesStatus);
@@ -215,35 +218,36 @@ begin
   Changed;
 end;
 
-function TSeriesVM.PointsFromText(const ALevelsText: string;
-  const APlan: TSeriesPlan; AKnown: Boolean): TArray<TSeriesPoint>;
+function TSeriesVM.PointsFromText(const ALevelsText: string; const APlan: TSeriesPlan;
+  AKnown: Boolean; ADesign: TSeriesPointDesign): TArray<TSeriesPoint>;
 var
   Existing: TArray<TSeriesPoint>;
   Slot: TSeriesSlotInfo;
-  Error: string;
+  Summary, Error: string;
 begin
   Existing := nil;
   if AKnown then
     for Slot in FPlan.Slots do
       Existing := Existing + [Slot.Levels];
-  if not BuildPlanPoints(ALevelsText, UnitsOf(APlan), Existing,
-    FormatSettings, Result, Error) then
+  if not BuildSeriesPoints(ADesign, ALevelsText, UnitsOf(APlan), Existing,
+    FormatSettings, Result, Summary, Error) then
     raise ESeriesError.Create(Error);
 end;
 
 function TSeriesVM.NewSeries(const ATitle, APurpose: string;
-  const APlan: TSeriesPlan; const ALevelsText: string): Integer;
+  const APlan: TSeriesPlan; const ALevelsText: string;
+  ADesign: TSeriesPointDesign): Integer;
 var
   Points: TArray<TSeriesPoint>;
 begin
-  Points := PointsFromText(ALevelsText, APlan, False);
+  Points := PointsFromText(ALevelsText, APlan, False, ADesign);
   Result := FModel.CreateSeries(FUser, FProjectId, ATitle, APurpose, APlan, Points);
   FSelectedId := Result;
   Reload;
 end;
 
 procedure TSeriesVM.SavePlan(const ATitle, APurpose: string;
-  const APlan: TSeriesPlan; const ALevelsText: string);
+  const APlan: TSeriesPlan; const ALevelsText: string; ADesign: TSeriesPointDesign);
 var
   Points: TArray<TSeriesPoint>;
   Title: string;
@@ -255,7 +259,7 @@ begin
   if (Title = '') or (Length(Title) > MAX_TITLE) then
     raise ESeriesError.CreateFmt('The title must be 1 to %d characters.', [MAX_TITLE]);
   TitleChanged := Title <> FSeries[FSelectedIndex].Title;
-  Points := PointsFromText(ALevelsText, APlan, True);
+  Points := PointsFromText(ALevelsText, APlan, True, ADesign);
   try
     FModel.UpdatePlanAndPoints(FUser, FSelectedId, True, APurpose, True, APlan,
       Points, '');
@@ -264,6 +268,13 @@ begin
   finally
     Reload;
   end;
+end;
+
+function TSeriesVM.FactorEffects(AYColumn: Integer;
+  out ADeviatedCount: Integer): TArray<TSeriesFactorEffect>;
+begin
+  Result := ComputeFactorEffects(FTable, FPlan.Plan.Factors, FPlan.Slots, AYColumn,
+    ADeviatedCount);
 end;
 
 function TSeriesVM.AddPoint(const ALevels: TSeriesPoint; const AReason: string): Integer;

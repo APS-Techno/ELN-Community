@@ -78,6 +78,18 @@ type
 
   TSeriesPoint = TArray<Double>;
 
+  TSeriesSlotInfo = record
+    SlotId: Integer;
+    Levels: TSeriesPoint;
+    Origin: TSeriesSlotOrigin;
+    ValidItemId: Integer;
+  end;
+
+  TSeriesPlanInfo = record
+    Plan: TSeriesPlan;
+    Slots: TArray<TSeriesSlotInfo>;
+  end;
+
   TSeriesTableColumn = record
     RecType: TRecType;
     ValueTypeId: Integer;

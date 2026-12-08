@@ -82,8 +82,12 @@ type
     Rows: TArray<TValueDriftRow>;
   end;
 
+const
+  DRIFT_RELATIVE_TOLERANCE = 1e-9;
+
 function DriftFlagCode(Flag: TValueDriftFlag): string;
 function DriftFlagsText(Flags: TValueDriftFlags): string;
+function ValuesDiffer(A, B: Double): Boolean;
 
 function CheckValueDrift(Manager: TObjectManager;
   const ItemIds: TArray<Integer>;
@@ -96,9 +100,6 @@ uses
   System.JSON,
   unit_AnalysisSettingsModel,
   unit_DerivedFormulas;
-
-const
-  DRIFT_RELATIVE_TOLERANCE = 1e-9;
 
 type
   TAnalysisInterval = record

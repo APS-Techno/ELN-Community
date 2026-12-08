@@ -3,9 +3,9 @@ object dlgSeriesPlan: TdlgSeriesPlan
   Top = 0
   BorderStyle = bsSizeable
   Caption = 'Series plan'
-  ClientHeight = 773
+  ClientHeight = 868
   ClientWidth = 640
-  Constraints.MinHeight = 693
+  Constraints.MinHeight = 788
   Constraints.MinWidth = 560
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -102,7 +102,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
     Left = 3
     Top = 203
     Width = 634
-    Height = 134
+    Height = 164
     Align = alTop
     BorderOuter = fsFlatRounded
     TabOrder = 1
@@ -113,7 +113,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
       Width = 624
       Height = 15
       Align = alTop
-      Caption = 'Factors - parameters you vary (one or two)'
+      Caption = 'Factors - parameters you vary (up to 7)'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
       Font.Height = -12
@@ -124,7 +124,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
     object lblFactorNote: TLabel
       AlignWithMargins = True
       Left = 5
-      Top = 101
+      Top = 131
       Width = 624
       Height = 15
       Align = alBottom
@@ -142,7 +142,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
       Left = 535
       Top = 26
       Width = 94
-      Height = 69
+      Height = 99
       Align = alRight
       BevelOuter = bvNone
       ShowCaption = False
@@ -195,7 +195,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
       Left = 5
       Top = 26
       Width = 524
-      Height = 69
+      Height = 99
       Align = alClient
       Columns = <
         item
@@ -204,11 +204,15 @@ object dlgSeriesPlan: TdlgSeriesPlan
         end
         item
           Caption = 'Label'
-          Width = 220
+          Width = 150
         end
         item
           Caption = 'Range'
-          Width = 130
+          Width = 100
+        end
+        item
+          Caption = 'Levels'
+          Width = 110
         end>
       HideSelection = False
       ReadOnly = True
@@ -222,18 +226,42 @@ object dlgSeriesPlan: TdlgSeriesPlan
   object pnlLevels: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 343
+    Top = 373
     Width = 634
-    Height = 140
+    Height = 211
     Align = alTop
     BorderOuter = fsFlatRounded
     TabOrder = 2
-    object lblLevelsHint: TLabel
+    object lblDesign: TLabel
       AlignWithMargins = True
       Left = 5
       Top = 5
       Width = 624
-      Height = 30
+      Height = 15
+      Align = alTop
+      Caption = 'Point generation'
+    end
+    object cbDesign: TComboBox
+      AlignWithMargins = True
+      Left = 5
+      Top = 26
+      Width = 624
+      Height = 23
+      Align = alTop
+      Style = csDropDownList
+      TabOrder = 0
+      OnChange = cbDesignChange
+      Items.Strings = (
+        'Full grid'
+        'Taguchi orthogonal array'
+        'No initial points')
+    end
+    object lblLevelsHint: TLabel
+      AlignWithMargins = True
+      Left = 5
+      Top = 55
+      Width = 624
+      Height = 45
       Align = alTop
       AutoSize = False
       Font.Charset = DEFAULT_CHARSET
@@ -247,7 +275,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
     object lblLevelsA: TLabel
       AlignWithMargins = True
       Left = 5
-      Top = 41
+      Top = 106
       Width = 624
       Height = 15
       Align = alTop
@@ -256,17 +284,18 @@ object dlgSeriesPlan: TdlgSeriesPlan
     object edLevelsA: TEdit
       AlignWithMargins = True
       Left = 5
-      Top = 62
+      Top = 127
       Width = 624
       Height = 23
       Align = alTop
-      TabOrder = 0
+      TabOrder = 1
       TextHint = '100; 200; 300'
+      OnChange = LevelsEditChange
     end
     object lblLevelsB: TLabel
       AlignWithMargins = True
       Left = 5
-      Top = 91
+      Top = 156
       Width = 624
       Height = 15
       Align = alTop
@@ -275,18 +304,19 @@ object dlgSeriesPlan: TdlgSeriesPlan
     object edLevelsB: TEdit
       AlignWithMargins = True
       Left = 5
-      Top = 112
+      Top = 177
       Width = 624
       Height = 23
       Align = alTop
-      TabOrder = 1
+      TabOrder = 2
       TextHint = '1; 2; 3'
+      OnChange = LevelsEditChange
     end
   end
   object pnlFixed: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 489
+    Top = 590
     Width = 634
     Height = 112
     Align = alTop
@@ -400,7 +430,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
   object pnlResponses: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 607
+    Top = 708
     Width = 634
     Height = 106
     Align = alClient
@@ -506,7 +536,7 @@ object dlgSeriesPlan: TdlgSeriesPlan
   object pnlBottom: TRzPanel
     AlignWithMargins = True
     Left = 3
-    Top = 725
+    Top = 820
     Width = 634
     Height = 45
     Align = alBottom

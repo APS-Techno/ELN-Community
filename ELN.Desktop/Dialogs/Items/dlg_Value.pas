@@ -303,9 +303,9 @@ begin
   if not Result then Exit;
   Tolerance := 0;
   if (Trim(edTolerance.Text) <> '') and
-     not TryStrToFloat(edTolerance.Text, Tolerance) then
+     (not TryStrToFloat(edTolerance.Text, Tolerance) or (Tolerance < 0)) then
   begin
-    lblBaseValue.Caption := 'Enter a valid tolerance, or leave it blank.';
+    lblBaseValue.Caption := 'Enter a valid non-negative tolerance, or leave it blank.';
     Exit(False);
   end;
   // The edit fields show rounded numbers; untouched text keeps the stored

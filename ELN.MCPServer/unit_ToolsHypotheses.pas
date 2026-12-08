@@ -12,8 +12,8 @@ uses
   unit_MCPTools;
 
 const
-  APPROVAL_HINT = 'Approving a proposal and accepting a conclusion are done ' +
-    'by a human in the ELN desktop or web app; no MCP tool can do either.';
+  APPROVAL_HINT = 'Starting work on a proposal and accepting a conclusion are ' +
+    'human steps in the ELN desktop or web app; no MCP tool can do either.';
 
   HYPOTHESIS_TOOL_NAMES: array[0..11] of string = ('list_hypotheses',
     'get_hypothesis', 'get_hypothesis_tree', 'find_hypotheses_for_item',
@@ -64,6 +64,7 @@ uses
   unit_HypothesisRules,
   unit_HypothesisModel,
   unit_HypothesisQueries,
+  unit_ToolHelpers,
   unit_ToolScope,
   unit_ToolsWrite;
 
@@ -450,6 +451,8 @@ begin
     Result.AddPair('evidence_id', TJSONNumber.Create(Link.EvidenceId));
     Result.AddPair('file_id', IntOrNull(Link.FileId));
     Result.AddPair('value_id', IntOrNull(Link.ValueId));
+    if Link.ValueId > 0 then
+      Result.AddPair('url', MakeElnValueUrl(Link.ValueId));
   end;
 end;
 
@@ -632,6 +635,8 @@ begin
         O.AddPair('item_title', E.ItemTitle);
         O.AddPair('file_id', IntOrNull(E.FileId));
         O.AddPair('value_id', IntOrNull(E.ValueId));
+        if E.ValueId > 0 then
+          O.AddPair('url', MakeElnValueUrl(E.ValueId));
         O.AddPair('note', E.Note);
         O.AddPair('file_hash', E.FileHash);
         O.AddPair('value_snapshot', NumOrNull(E.HasSnapshot, E.ValueSnapshot));
@@ -772,7 +777,7 @@ begin
     M.Free;
   end;
   Result.AddPair('message', 'Proposed. ' + APPROVAL_HINT +
-    ' Work on it (runs, evidence) starts once it is approved.');
+    ' Work on it (runs, evidence) starts once it is approved (in Community: started).');
 end;
 
 function HandleProposeHypothesis(const Params: TJSONObject;
@@ -943,7 +948,10 @@ begin
     else
       Result.AddPair('file_id', TJSONNull.Create);
     if E.ValueId.HasValue then
-      Result.AddPair('value_id', TJSONNumber.Create(E.ValueId.Value))
+    begin
+      Result.AddPair('value_id', TJSONNumber.Create(E.ValueId.Value));
+      Result.AddPair('url', MakeElnValueUrl(E.ValueId.Value));
+    end
     else
       Result.AddPair('value_id', TJSONNull.Create);
     Result.AddPair('note', E.Note);
@@ -1109,7 +1117,7 @@ begin
   Registry.Register('propose_hypothesis',
     'Propose a hypothesis: what you expect and why (statement), and what differs ' +
     'from the parent (change; required unless it is a root). It starts as ' +
-    'Proposed and must be approved by a human before lab resources are spent. ' +
+    'Proposed and must be approved (in Community: started) by a human before lab resources are spent. ' +
     APPROVAL_HINT,
     Schema(['project_id', 'parent_id', 'title', 'statement', 'change', 'key_value_type_id'],
       [Prop('integer', 'Project id'),
@@ -1123,7 +1131,7 @@ begin
 
   Registry.Register('update_hypothesis',
     'Edit your own hypothesis while it is still Proposed (only the author, only ' +
-    'before approval). Every write (attach/cite/edit/status) bumps the hypothesis ' +
+    'before approval (in Community: before Start)). Every write (attach/cite/edit/status) bumps the hypothesis ' +
     'version; call get_hypothesis first and pass the current version - a stale ' +
     'version is refused with the current one. Omitted fields keep their value; ' +
     'key_value_type_id 0 clears it. ' + APPROVAL_HINT,
@@ -1160,7 +1168,9 @@ begin
 
   Registry.Register('cite_evidence',
     'Cite evidence for an Approved hypothesis: an item as a whole, or one of its ' +
-    'files (file_id) or values (value_id). The server records the file''s MD5 ' +
+    'files (file_id) or values (value_id). The item must be an attached Run or ' +
+    'Reference item, or an item under one; Planned values cannot be cited. ' +
+    'The server records the file''s MD5 ' +
     'and the value at citation time, so later changes show up as "changed". ' +
     'Each change bumps the hypothesis version; call get_hypothesis for the ' +
     'current version before submit_conclusion. ' + APPROVAL_HINT,
@@ -1185,7 +1195,8 @@ begin
     'Submit the conclusion of an Approved hypothesis for human review: the ' +
     'conclusion (markdown, may reference [[item:N]]) and the outcome. Refused ' +
     'without at least one cited piece of evidence. The node is then locked ' +
-    'until a human accepts it or returns it. Each change bumps the hypothesis ' +
+    'until a human accepts it or returns it (in Community: closes it or edits ' +
+    'the conclusion). Each change bumps the hypothesis ' +
     'version; call get_hypothesis for the current version before calling this. ' +
     APPROVAL_HINT,
     Schema(['hypothesis_id', 'version', 'conclusion', 'outcome'],

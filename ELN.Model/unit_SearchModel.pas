@@ -50,6 +50,8 @@ type
     function BuildAccessibleProjectIds: TDictionary<Integer, Boolean>;
     procedure ApplyAccessFilter(Results: TSearchResults;
       const Allowed: TDictionary<Integer, Boolean>);
+    procedure SearchItemId(const Term: string; Results: TSearchResults;
+      Seen: TDictionary<string, Boolean>);
     procedure SearchItems(const Pattern: string; Results: TSearchResults;
       Seen: TDictionary<string, Boolean>);
     procedure SearchEntries(const Pattern: string; Results: TSearchResults;
@@ -67,6 +69,8 @@ type
     function Search(const Term: string): TSearchResults;
     function BuildProjectPath(ProjectId, FolderId: Integer): string;
   end;
+
+function TryParseItemId(const Text: string; out Id: Integer): Boolean;
 
 implementation
 
@@ -174,6 +178,44 @@ begin
         Result := Result + ' > ' + Folder.Title;
     end;
   end;
+end;
+
+function TryParseItemId(const Text: string; out Id: Integer): Boolean;
+var
+  C: Char;
+begin
+  Result := False;
+  if Text = '' then
+    Exit;
+  for C in Text do
+    if not CharInSet(C, ['0'..'9']) then
+      Exit;
+  Result := TryStrToInt(Text, Id) and (Id > 0);
+end;
+
+procedure TSearchModel.SearchItemId(const Term: string;
+  Results: TSearchResults; Seen: TDictionary<string, Boolean>);
+var
+  Id: Integer;
+  Item: TItem;
+  R: TSearchResult;
+begin
+  if not TryParseItemId(Term, Id) then
+    Exit;
+  Item := FManager.Find<TItem>(Id);
+  if (Item = nil) or Item.IsDeleted then
+    Exit;
+  R := Default(TSearchResult);
+  R.Kind := srkItem;
+  R.ItemId := Item.Id;
+  R.ProjectId := Item.ProjectID;
+  R.FolderId := Item.FolderID;
+  R.ItemTitle := Item.Title;
+  R.EntityName := Item.Title;
+  R.MatchedField := 'ID';
+  R.ProjectPath := BuildProjectPath(Item.ProjectID, Item.FolderID);
+  Seen.Add(MakeKey(R), True);
+  Results.Add(R);
 end;
 
 procedure TSearchModel.SearchItems(const Pattern: string;
@@ -443,9 +485,10 @@ var
   Allowed: TDictionary<Integer, Boolean>;
   SeenFiles: TDictionary<Int64, Boolean>;
   AllTokensMatch: Boolean;
+  ItemId: Integer;
 begin
   Result := TSearchResults.Create;
-  if Length(Term) < 2 then
+  if (Length(Term) < 2) and not TryParseItemId(Term, ItemId) then
     Exit;
 
   Allowed := BuildAccessibleProjectIds;
@@ -453,11 +496,15 @@ begin
   Pattern := '%' + EscapeLikeTerm(Term) + '%';
   Seen := TDictionary<string, Boolean>.Create;
   try
-    SearchItems(Pattern, Result, Seen);
-    SearchEntries(Pattern, Result, Seen);
-    SearchFiles(Pattern, Result, Seen);
-    SearchValues(Pattern, Result, Seen);
-    SearchTags(Pattern, Result, Seen);
+    SearchItemId(Term, Result, Seen);
+    if Length(Term) >= 2 then
+    begin
+      SearchItems(Pattern, Result, Seen);
+      SearchEntries(Pattern, Result, Seen);
+      SearchFiles(Pattern, Result, Seen);
+      SearchValues(Pattern, Result, Seen);
+      SearchTags(Pattern, Result, Seen);
+    end;
   finally
     Seen.Free;
   end;

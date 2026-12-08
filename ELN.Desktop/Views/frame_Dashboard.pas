@@ -167,7 +167,13 @@ uses
   Vcl.Themes,
   unit_DataModel, unit_ItemTypes, unit_AuthorModel,
   unit_TimeHelper,
-  unit_Hypothesis, unit_HypothesisQueries, unit_Signature;
+  unit_Hypothesis, unit_HypothesisQueries, unit_HypothesisLabels, unit_Signature;
+
+function ApprovalsHidden: Boolean;
+begin
+  Result := HypSelfReview(unit_DataModel.Model.Manager, unit_DataModel.Model.User,
+    unit_DataModel.Model.Access);
+end;
 
 function StyledColor(AColor: TColor): TColor;
 begin
@@ -745,8 +751,8 @@ begin
   Splitter1.Visible := UserRole <> dbGuest;
   pnlActivity.Visible := UserRole <> dbGuest;
   Splitter3.Visible := UserRole <> dbGuest;
-  pnlApprovals.Visible := UserRole <> dbGuest;
-  Splitter4.Visible := UserRole <> dbGuest;
+  pnlApprovals.Visible := (UserRole <> dbGuest) and not ApprovalsHidden;
+  Splitter4.Visible := (UserRole <> dbGuest) and not ApprovalsHidden;
 
   if UserRole in [dbSuper, dbAdmin] then
   begin
@@ -845,6 +851,11 @@ end;
 
 procedure TframeDashboard.LoadApprovals;
 begin
+  if ApprovalsHidden then
+  begin
+    FApprovals := nil;
+    Exit;
+  end;
   // Always the signed-in user's own decisions, not filtered by the
   // Supervisor/Admin filter bar (that bar scopes other users' data).
   FApprovals := NeedsMyApproval(unit_DataModel.Model.Manager,

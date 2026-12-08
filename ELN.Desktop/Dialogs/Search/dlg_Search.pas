@@ -80,8 +80,6 @@ type
     procedure FillProjectFilter(Reset: Boolean);
     procedure UpdateFilterState;
     procedure RememberQuery(const Query: string);
-    procedure RestoreGeometry;
-    procedure SaveGeometry;
     procedure RefreshList;
     procedure NavigateToSelected;
     procedure SearchKeyword(const Query: string);
@@ -106,7 +104,7 @@ implementation
 uses
   Winapi.CommCtrl, System.Math, System.DateUtils, System.Generics.Collections,
   unit_DataModel, unit_Item, unit_Project, unit_NotebookSettings, unit_SearchPassages,
-  unit_HybridSearch, unit_SearchStatusText;
+  unit_HybridSearch, unit_SearchStatusText, unit_DialogHelper;
 
 {$R *.dfm}
 
@@ -130,7 +128,7 @@ begin
     FInstance := Self.Create(Application);
     FInstance.PopupParent := Application.MainForm;
     FInstance.LoadHistory;
-    FInstance.RestoreGeometry;
+    RestoreFormGeometry(FInstance, 'Search');
   end;
   FInstance.Bind(NavigateProc, Semantic, VisibleProjectIds, UnavailableText);
   FInstance.Show;
@@ -152,7 +150,7 @@ class procedure TdlgSearch.CloseInstance;
 begin
   if FInstance = nil then
     Exit;
-  FInstance.SaveGeometry;
+  SaveFormGeometry(FInstance, 'Search');
   FInstance.Free;
 end;
 
@@ -341,45 +339,6 @@ begin
   end;
 end;
 
-procedure TdlgSearch.RestoreGeometry;
-var
-  Settings: TNotebookSettings;
-  L, T, W, H: Integer;
-begin
-  Settings := TNotebookSettings.Create;
-  try
-    W := Settings.LoadUIValue('Search', 'Width', 0);
-    H := Settings.LoadUIValue('Search', 'Height', 0);
-    L := Settings.LoadUIValue('Search', 'Left', 0);
-    T := Settings.LoadUIValue('Search', 'Top', 0);
-  finally
-    Settings.Free;
-  end;
-  if (W < Constraints.MinWidth) or (H < Constraints.MinHeight) then
-    Exit;
-  if Screen.MonitorFromPoint(Point(L + W div 2, T + 10), mdNull) = nil then
-    Exit;
-  Position := poDesigned;
-  SetBounds(L, T, W, H);
-end;
-
-procedure TdlgSearch.SaveGeometry;
-var
-  Settings: TNotebookSettings;
-begin
-  if WindowState <> wsNormal then
-    Exit;
-  Settings := TNotebookSettings.Create;
-  try
-    Settings.SaveUIValue('Search', 'Left', Left);
-    Settings.SaveUIValue('Search', 'Top', Top);
-    Settings.SaveUIValue('Search', 'Width', Width);
-    Settings.SaveUIValue('Search', 'Height', Height);
-  finally
-    Settings.Free;
-  end;
-end;
-
 procedure TdlgSearch.UpdateStatus;
 var
   Status: TSemanticSearchStatus;
@@ -499,7 +458,7 @@ end;
 
 procedure TdlgSearch.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
-  SaveGeometry;
+  SaveFormGeometry(Self, 'Search');
   Action := caFree;
 end;
 
@@ -547,9 +506,12 @@ end;
 procedure TdlgSearch.btnSearchClick(Sender: TObject);
 var
   Query: string;
+  IsItemId: Boolean;
+  ItemId: Integer;
 begin
   Query := StringReplace(Trim(edSearch.Text), HistorySeparator, ' ', [rfReplaceAll]);
-  if Length(Query) < 2 then
+  IsItemId := TryParseItemId(Query, ItemId);
+  if (Length(Query) < 2) and not IsItemId then
   begin
     lblCount.Caption := 'Min 2 characters';
     Exit;
@@ -562,7 +524,7 @@ begin
   FreeAndNil(FResults);
   FSorted := False;
   UpdateSortArrows;
-  if chkMeaning.Checked and (FSemantic <> nil) then
+  if chkMeaning.Checked and (FSemantic <> nil) and not IsItemId then
     StartSearchByMeaning(Query)
   else
   begin

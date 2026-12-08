@@ -27,6 +27,7 @@ type
       out AReason: string): Boolean; virtual; abstract;
     function PolicyInvalid: Boolean; virtual; abstract;
     function PolicyError: string; virtual; abstract;
+    function SelfReview: Boolean; virtual;
     property Manager: TObjectManager read FManager;
     property User: TUser read FUser;
   end;
@@ -68,6 +69,11 @@ begin
   inherited Create;
   FManager := AManager;
   FUser := AUser;
+end;
+
+function TGateEligibility.SelfReview: Boolean;
+begin
+  Result := False;
 end;
 
 end.

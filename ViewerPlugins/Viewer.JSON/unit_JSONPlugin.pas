@@ -9,7 +9,7 @@ uses
 
 type
 
-  TELNJSONViewerPlugin = class(TELNBaseViewerPlugin, IPreviewProvider)
+  TELNJSONViewerPlugin = class(TELNBaseViewerPlugin, IPreviewProvider, IReaderIdentity)
   protected
     function CreateViewerFrame: TFrame; override;
     function GetParams: TPluginParams; override;
@@ -17,6 +17,8 @@ type
     function LoadFromFile(const AFileName: string): Boolean; override;
     function LoadFromStream(Stream: TMemoryStream): Boolean; override;
     function GetPreview(MaxWidth, MaxHeight: Integer): TBitmap;
+    function GetReaderId: string;
+    function GetReaderVersion: string;
   end;
 
   procedure Register;
@@ -43,6 +45,16 @@ end;
 function TELNJSONViewerPlugin.CreateViewerFrame: TFrame;
 begin
   Result := TframeJSONViewer.Create(nil);
+end;
+
+function TELNJSONViewerPlugin.GetReaderId: string;
+begin
+  Result := 'aps.json';
+end;
+
+function TELNJSONViewerPlugin.GetReaderVersion: string;
+begin
+  Result := '1';
 end;
 
 function TELNJSONViewerPlugin.GetParams: TPluginParams;

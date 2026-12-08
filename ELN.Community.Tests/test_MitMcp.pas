@@ -32,6 +32,8 @@ type
     function RowOf(Response: TJSONObject; const Name: string): TJSONValue;
     function StoreValue(const KeyName: string; Value: Double;
       Snapshot: TJSONValue; const ReaderVersion: string = '3'): Integer;
+    function StoreLegacyValue(const KeyName: string; Value: Double;
+      const ReaderVersion: string = '3'): Integer;
     function SettingsRowCount: Integer;
     function CallDrift: TJSONObject;
     function FlagsOf(Row: TJSONValue): string;
@@ -225,6 +227,46 @@ begin
     Result := Response.GetValue<Integer>('id');
   finally
     Response.Free;
+  end;
+end;
+
+function TMitMcpTests.StoreLegacyValue(const KeyName: string; Value: Double;
+  const ReaderVersion: string): Integer;
+var
+  LegacyCtx: TToolContext;
+  LegacyReg: TToolRegistry;
+  Params, Response: TJSONObject;
+begin
+  LegacyCtx := FContext;
+  LegacyCtx.PluginHost := nil;
+  LegacyReg := TToolRegistry.Create(LegacyCtx);
+  try
+    RegisterWriteTools(LegacyReg);
+    Params := TJSONObject.Create;
+    try
+      Params.AddPair('item_id', TJSONNumber.Create(FItem.Id));
+      Params.AddPair('value', TJSONNumber.Create(Value));
+      Params.AddPair('value_type_id', TJSONNumber.Create(FHardnessType.Id));
+      Params.AddPair('tolerance', TJSONNumber.Create(0.1));
+      Params.AddPair('description', 'Hardness of the synthetic indents');
+      Params.AddPair('source_file_id', TJSONNumber.Create(FFile.Id));
+      Params.AddPair('reader_id', 'aps.mit');
+      Params.AddPair('reader_version', ReaderVersion);
+      Params.AddPair('key_name', KeyName);
+      Params.AddPair('reader_units', 'GPa');
+      Params.AddPair('conversion_factor', TJSONNumber.Create(1));
+      Response := LegacyReg.Execute('add_value', Params);
+    finally
+      Params.Free;
+    end;
+    try
+      Assert.IsNull(Response.FindValue('error'), 'add_value must succeed');
+      Result := Response.GetValue<Integer>('id');
+    finally
+      Response.Free;
+    end;
+  finally
+    LegacyReg.Free;
   end;
 end;
 
@@ -521,7 +563,7 @@ var
   Row: TJSONValue;
   Id: Integer;
 begin
-  Id := StoreValue('Hardness', Mean([1, 2, 3, 4, 5, 6, 7, 8, 9]), nil);
+  Id := StoreLegacyValue('Hardness', Mean([1, 2, 3, 4, 5, 6, 7, 8, 9]));
   Report := CallDrift;
   try
     Row := DriftRow(Report, Id);
@@ -538,7 +580,7 @@ var
   Row: TJSONValue;
   Id: Integer;
 begin
-  Id := StoreValue('Hardness', 6.2287, nil, '2');
+  Id := StoreLegacyValue('Hardness', 6.2287, '2');
   Report := CallDrift;
   try
     Row := DriftRow(Report, Id);

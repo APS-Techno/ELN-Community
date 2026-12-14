@@ -6,9 +6,11 @@ uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes, System.Math,
   System.Types,
   Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs,
+  Vcl.ComCtrls,
   VclTee.TeeGDIPlus, VCLTee.TeEngine, VCLTee.Series, VCLTee.TeeProcs, VCLTee.Chart,
   RzPanel, RzButton,
-  unit_ELNPluginCore, unit_ELNPluginTypes, unit_FIBPSData, unit_FIBPSAnalysis;
+  unit_ELNPluginCore, unit_ELNPluginTypes, unit_FIBPSData, unit_FIBPSAnalysis,
+  unit_HeightMap3D, unit_HeightMapRecovery;
 
 type
   TRGBTripleArray = array[0..0] of TRGBTriple;
@@ -31,6 +33,8 @@ type
     btnFlatten: TRzBitBtn;
     btnStepHeight: TRzBitBtn;
     btnWearTrack: TRzBitBtn;
+    btn3D: TRzBitBtn;
+    btnRecover: TRzBitBtn;
     btnCopyData: TRzBitBtn;
     btnCopyImage: TRzBitBtn;
     btnSave: TRzBitBtn;
@@ -47,6 +51,17 @@ type
     pbLegend: TPaintBox;
     ScrollBox: TScrollBox;
     Image: TImage;
+    pnl3DBar: TPanel;
+    lblSmooth: TLabel;
+    lblSmoothVal: TLabel;
+    tbSmooth: TTrackBar;
+    pnl3DControls: TPanel;
+    lblZScale: TLabel;
+    lblZScaleVal: TLabel;
+    tbZScale: TTrackBar;
+    btnWireframe: TRzBitBtn;
+    btnReset3D: TRzBitBtn;
+    pnl3DHost: TPanel;
     dlgSave: TSaveDialog;
     procedure ScrollBoxResize(Sender: TObject);
     procedure ScrollBoxMouseWheel(Sender: TObject; Shift: TShiftState;
@@ -64,6 +79,12 @@ type
     procedure btnFlattenClick(Sender: TObject);
     procedure btnStepHeightClick(Sender: TObject);
     procedure btnWearTrackClick(Sender: TObject);
+    procedure btn3DClick(Sender: TObject);
+    procedure btnRecoverClick(Sender: TObject);
+    procedure tbSmoothChange(Sender: TObject);
+    procedure tbZScaleChange(Sender: TObject);
+    procedure btnWireframeClick(Sender: TObject);
+    procedure btnReset3DClick(Sender: TObject);
     procedure btnCopyDataClick(Sender: TObject);
     procedure btnCopyImageClick(Sender: TObject);
     procedure btnSaveClick(Sender: TObject);
@@ -119,6 +140,25 @@ type
     FStepUserSet: Boolean;
     FStepFallback: Boolean;
     FStepOrigin: TFIBPSOrigin;
+    FView3D: THeightMap3DControl;
+    FIs3D: Boolean;
+    F3DMeshDirty: Boolean;
+    F3DZScale: Single;
+    F3DWireframe: Boolean;
+    FRecover: Boolean;
+    FRecovered: THeightMapRecoveryResult;
+    FRecoveredValid: Boolean;
+    FSmoothPasses: Integer;
+    FSmoothHeights: TArray<Single>;
+    FSmoothValid: Boolean;
+    FSmoothForRecover: Boolean;
+    FSmoothForPasses: Integer;
+    procedure EnsureView3D;
+    procedure EnsureRecovered;
+    procedure EnsureVisualHeights;
+    function VisualHeightAt(X, Y: Integer): Single;
+    procedure Update3DSurface;
+    procedure Set3DMode(AEnabled: Boolean);
     function ResolvedStep: TFIBPSStepAnalysis;
     function StepForExtraction(out Analysis: TFIBPSStepAnalysis): Boolean;
     function CanApplyShared: Boolean;
@@ -207,6 +247,10 @@ begin
   FHasWear := False;
   FStepDragTarget := 0;
   FStepDragNext := 1;
+  FIs3D := False;
+  F3DMeshDirty := True;
+  F3DZScale := 1.0;
+  F3DWireframe := False;
   ChartProfile.OnMouseDown := ChartProfileMouseDown;
   ChartProfile.OnMouseUp := ChartProfileMouseUp;
   ChartProfile.OnAfterDraw := ChartProfileAfterDraw;
@@ -291,6 +335,7 @@ end;
 
 destructor TframeFIBPSViewer.Destroy;
 begin
+  FreeAndNil(FView3D);
   FBitmap.Free;
   FData.Free;
   inherited;
@@ -402,6 +447,127 @@ begin
   RenderBitmap;
   DrawOverlay;
   pbLegend.Invalidate;
+  Update3DSurface;
+end;
+
+procedure TframeFIBPSViewer.EnsureView3D;
+begin
+  if FView3D <> nil then
+    Exit;
+  FView3D := THeightMap3DControl.Create(Self);
+  FView3D.Parent := pnl3DHost;
+  FView3D.Align := alClient;
+  FView3D.ZScale := F3DZScale;
+  FView3D.Wireframe := F3DWireframe;
+end;
+
+procedure TframeFIBPSViewer.Update3DSurface;
+var
+  DispHeights: TArray<Single>;
+  X, Y, W, H: Integer;
+begin
+  if (not FIs3D) or (FView3D = nil) then
+  begin
+    F3DMeshDirty := True;
+    Exit;
+  end;
+  if FData.PixW = 0 then
+  begin
+    FView3D.ClearSurface;
+    F3DMeshDirty := False;
+    Exit;
+  end;
+  W := Integer(FData.PixW);
+  H := Integer(FData.PixH);
+  EnsureVisualHeights;
+  SetLength(DispHeights, W * H);
+  for Y := 0 to H - 1 do
+    for X := 0 to W - 1 do
+      DispHeights[Y * W + X] := VisualHeightAt(X, Y);
+  FView3D.SetSurface(DispHeights, W, H, FData.PhysW, FData.PhysH,
+    FDispMinH, FDispMaxH, FPalette, FormatH(FDispMinH), FormatH(FDispMaxH));
+  F3DMeshDirty := False;
+end;
+
+procedure TframeFIBPSViewer.EnsureRecovered;
+begin
+  if FRecoveredValid or (FData.PixW = 0) then
+    Exit;
+  FRecovered := RecoverHeightMap(FData.Heights, FData.PixW, FData.PixH);
+  FRecoveredValid := True;
+end;
+
+procedure TframeFIBPSViewer.EnsureVisualHeights;
+var
+  Source: TArray<Single>;
+begin
+  if FRecover then
+    EnsureRecovered;
+  if FSmoothPasses > 0 then
+  begin
+    if (not FSmoothValid) or (FSmoothForRecover <> FRecover) or
+       (FSmoothForPasses <> FSmoothPasses) then
+    begin
+      if FRecover and FRecoveredValid then
+        Source := FRecovered.Heights
+      else
+        Source := FData.Heights;
+      FSmoothHeights := SmoothHeightMap(Source, FData.PixW, FData.PixH, FSmoothPasses);
+      FSmoothForRecover := FRecover;
+      FSmoothForPasses := FSmoothPasses;
+      FSmoothValid := True;
+    end;
+  end
+  else
+  begin
+    FSmoothValid := False;
+    SetLength(FSmoothHeights, 0);
+  end;
+end;
+
+function TframeFIBPSViewer.VisualHeightAt(X, Y: Integer): Single;
+begin
+  if (FSmoothPasses > 0) and FSmoothValid and
+     (X >= 0) and (X < Integer(FData.PixW)) and
+     (Y >= 0) and (Y < Integer(FData.PixH)) then
+  begin
+    Result := FSmoothHeights[Y * Integer(FData.PixW) + X];
+    if (not IsNan(Result)) and FFlatten then
+      Result := Result - (FPlaneA * X + FPlaneB * Y + FPlaneC);
+  end
+  else if FRecover and FRecoveredValid and
+     (X >= 0) and (X < Integer(FData.PixW)) and
+     (Y >= 0) and (Y < Integer(FData.PixH)) then
+  begin
+    Result := FRecovered.Heights[Y * Integer(FData.PixW) + X];
+    if (not IsNan(Result)) and FFlatten then
+      Result := Result - (FPlaneA * X + FPlaneB * Y + FPlaneC);
+  end
+  else
+    Result := DisplayHeightAt(X, Y);
+end;
+
+procedure TframeFIBPSViewer.Set3DMode(AEnabled: Boolean);
+begin
+  FIs3D := AEnabled;
+  btn3D.Down := AEnabled;
+  if AEnabled then
+  begin
+    ScrollBox.Visible := False;
+    pnl3DControls.Visible := True;
+    pnl3DHost.Visible := True;
+    EnsureView3D;
+    if F3DMeshDirty then
+      Update3DSurface;
+    FView3D.Invalidate;
+  end
+  else
+  begin
+    pnl3DControls.Visible := False;
+    pnl3DHost.Visible := False;
+    ScrollBox.Visible := True;
+    CenterImage;
+  end;
 end;
 
 procedure TframeFIBPSViewer.RenderBitmap;
@@ -413,8 +579,9 @@ var
 begin
   FreeAndNil(FBitmap);
   if FData.PixW = 0 then Exit;
+  EnsureVisualHeights;
 
-  if not FFlatten then
+  if (not FFlatten) and (not FRecover) and (FSmoothPasses = 0) then
   begin
     FDispMinH := FData.MinH;
     FDispMaxH := FData.MaxH;
@@ -426,10 +593,11 @@ begin
     for Y := 0 to Integer(FData.PixH) - 1 do
       for X := 0 to Integer(FData.PixW) - 1 do
       begin
-        V := DisplayHeightAt(X, Y);
+        V := VisualHeightAt(X, Y);
         if not IsNan(V) then
         begin
-          if FHasWear and (FWearRes.SpikeLimit > 0) and (V > FWearRes.SpikeLimit) then
+          if FFlatten and FHasWear and (not FRecover) and (FSmoothPasses = 0) and
+             (FWearRes.SpikeLimit > 0) and (V > FWearRes.SpikeLimit) then
             Continue;
           if V < MinV then MinV := V;
           if V > MaxV then MaxV := V;
@@ -456,7 +624,7 @@ begin
     Row := FBitmap.ScanLine[Y];
     for X := 0 to Integer(FData.PixW) - 1 do
     begin
-      C := MapColor(DisplayHeightAt(X, Y), FDispMinH, FDispMaxH);
+      C := MapColor(VisualHeightAt(X, Y), FDispMinH, FDispMaxH);
       {$R-}
       Row^[X].rgbtRed := GetRValue(C);
       Row^[X].rgbtGreen := GetGValue(C);
@@ -532,6 +700,18 @@ begin
   // Clear old display state BEFORE parsing so a failed load shows blank
   FreeAndNil(FBitmap);
   Image.Picture.Assign(nil);
+  F3DMeshDirty := True;
+  FRecover := False;
+  btnRecover.Down := False;
+  FRecoveredValid := False;
+  FRecovered := Default(THeightMapRecoveryResult);
+  FSmoothPasses := 0;
+  tbSmooth.Position := 0;
+  lblSmoothVal.Caption := 'Off';
+  FSmoothValid := False;
+  SetLength(FSmoothHeights, 0);
+  if FView3D <> nil then
+    FView3D.ClearSurface;
   FPnlMeta.Visible := False;
   Status.SimpleCaption := '';
   pnlInfo.Caption := '';
@@ -1238,6 +1418,13 @@ begin
   btnWearTrack.Down := False;
   btnFlatten.Down := False;
   FFlatten := False;
+  btnRecover.Down := False;
+  FRecover := False;
+  FSmoothPasses := 0;
+  tbSmooth.Position := 0;
+  lblSmoothVal.Caption := 'Off';
+  FSmoothValid := False;
+  SetLength(FSmoothHeights, 0);
   ChartProfile.AllowZoom := True;
   ShowProfilePanel(False);
   pnlInfo.Caption := '';
@@ -1246,13 +1433,22 @@ end;
 
 procedure TframeFIBPSViewer.CMDialogKey(var Message: TCMDialogKey);
 begin
-  if (Message.CharCode = VK_ESCAPE) and (FToolMode <> tmNone) then
+  if Message.CharCode = VK_ESCAPE then
   begin
-    CancelTool;
-    Message.Result := 1;
-  end
-  else
-    inherited;
+    if FToolMode <> tmNone then
+    begin
+      CancelTool;
+      Message.Result := 1;
+      Exit;
+    end
+    else if FIs3D then
+    begin
+      Set3DMode(False);
+      Message.Result := 1;
+      Exit;
+    end;
+  end;
+  inherited;
 end;
 
 
@@ -1260,6 +1456,8 @@ procedure TframeFIBPSViewer.btnProfileClick(Sender: TObject);
 begin
   if btnProfile.Down then
   begin
+    if FIs3D then
+      Set3DMode(False);
     FToolMode := tmProfile;
     UpdateProfile(-1, -1);
     ShowProfilePanel(True);
@@ -1282,6 +1480,8 @@ procedure TframeFIBPSViewer.btnDistanceClick(Sender: TObject);
 begin
   if btnDistance.Down then
   begin
+    if FIs3D then
+      Set3DMode(False);
     FToolMode := tmDistance;
     ShowProfilePanel(False);
   end
@@ -1298,6 +1498,8 @@ procedure TframeFIBPSViewer.btnRoughnessClick(Sender: TObject);
 begin
   if btnRoughness.Down then
   begin
+    if FIs3D then
+      Set3DMode(False);
     FToolMode := tmRoughness;
     ShowProfilePanel(False);
   end
@@ -1348,6 +1550,8 @@ procedure TframeFIBPSViewer.btnStepHeightClick(Sender: TObject);
 begin
   if btnStepHeight.Down then
   begin
+    if FIs3D then
+      Set3DMode(False);
     FToolMode := tmStepHeight;
     ShowProfilePanel(False);
     EnsureStepResult;
@@ -1375,6 +1579,8 @@ procedure TframeFIBPSViewer.btnWearTrackClick(Sender: TObject);
 begin
   if btnWearTrack.Down then
   begin
+    if FIs3D then
+      Set3DMode(False);
     FToolMode := tmWearTrack;
     ShowProfilePanel(False);
     if not FHasWear then
@@ -1403,6 +1609,53 @@ begin
   FDistHasA := False;
   FDistHasB := False;
   FRoughHasRect := False;
+end;
+
+procedure TframeFIBPSViewer.btn3DClick(Sender: TObject);
+begin
+  Set3DMode(btn3D.Down);
+end;
+
+procedure TframeFIBPSViewer.btnRecoverClick(Sender: TObject);
+begin
+  FRecover := btnRecover.Down;
+  if FRecover then
+    EnsureRecovered;
+  UpdatePlaneAndRender;
+end;
+
+procedure TframeFIBPSViewer.tbSmoothChange(Sender: TObject);
+begin
+  if tbSmooth.Position = FSmoothPasses then
+    Exit;
+  FSmoothPasses := tbSmooth.Position;
+  if FSmoothPasses = 0 then
+    lblSmoothVal.Caption := 'Off'
+  else
+    lblSmoothVal.Caption := IntToStr(FSmoothPasses);
+  FSmoothValid := False;
+  UpdatePlaneAndRender;
+end;
+
+procedure TframeFIBPSViewer.tbZScaleChange(Sender: TObject);
+begin
+  F3DZScale := tbZScale.Position / 10.0;
+  lblZScaleVal.Caption := Format('%.1fx', [F3DZScale], TFormatSettings.Invariant);
+  if FView3D <> nil then
+    FView3D.ZScale := F3DZScale;
+end;
+
+procedure TframeFIBPSViewer.btnWireframeClick(Sender: TObject);
+begin
+  F3DWireframe := btnWireframe.Down;
+  if FView3D <> nil then
+    FView3D.Wireframe := F3DWireframe;
+end;
+
+procedure TframeFIBPSViewer.btnReset3DClick(Sender: TObject);
+begin
+  if FView3D <> nil then
+    FView3D.ResetView;
 end;
 
 
@@ -1665,8 +1918,20 @@ begin
 end;
 
 procedure TframeFIBPSViewer.btnCopyImageClick(Sender: TObject);
+var
+  Bmp: TBitmap;
 begin
-  if FBitmap <> nil then
+  if FIs3D and (FView3D <> nil) then
+  begin
+    Bmp := FView3D.CaptureBitmap;
+    if Bmp <> nil then
+    try
+      Clipboard.Assign(Bmp);
+    finally
+      Bmp.Free;
+    end;
+  end
+  else if FBitmap <> nil then
     Clipboard.Assign(FBitmap);
 end;
 
@@ -1773,13 +2038,32 @@ begin
   end
   else
   begin
-    if FBitmap = nil then Exit;
-    Png := TPngImage.Create;
-    try
-      Png.Assign(FBitmap);
-      Png.SaveToFile(dlgSave.FileName);
-    finally
-      Png.Free;
+    if FIs3D and (FView3D <> nil) then
+    begin
+      Png := TPngImage.Create;
+      try
+        var Bmp := FView3D.CaptureBitmap;
+        if Bmp = nil then Exit;
+        try
+          Png.Assign(Bmp);
+        finally
+          Bmp.Free;
+        end;
+        Png.SaveToFile(dlgSave.FileName);
+      finally
+        Png.Free;
+      end;
+    end
+    else
+    begin
+      if FBitmap = nil then Exit;
+      Png := TPngImage.Create;
+      try
+        Png.Assign(FBitmap);
+        Png.SaveToFile(dlgSave.FileName);
+      finally
+        Png.Free;
+      end;
     end;
   end;
 end;
@@ -2082,6 +2366,17 @@ begin
     JObj.AddPair('profileRow', TJSONNumber.Create(FProfileRow));
     JObj.AddPair('profileCol', TJSONNumber.Create(FProfileCol));
     JObj.AddPair('profileVert', TJSONBool.Create(FProfileIsVert));
+    JObj.AddPair('view3D', TJSONBool.Create(FIs3D));
+    JObj.AddPair('recover', TJSONBool.Create(FRecover));
+    JObj.AddPair('smooth', TJSONNumber.Create(FSmoothPasses));
+    JObj.AddPair('zScale', TJSONNumber.Create(F3DZScale));
+    JObj.AddPair('wireframe', TJSONBool.Create(F3DWireframe));
+    if FView3D <> nil then
+    begin
+      JObj.AddPair('yaw', TJSONNumber.Create(FView3D.Yaw));
+      JObj.AddPair('pitch', TJSONNumber.Create(FView3D.Pitch));
+      JObj.AddPair('distance', TJSONNumber.Create(FView3D.Distance));
+    end;
     Result := JObj.ToJSON;
   finally
     JObj.Free;
@@ -2110,16 +2405,19 @@ begin
 
     if JObj.GetValue<Integer>('v', 1) >= 2 then
     begin
-      JVal := JObj.GetValue('flatten');
-      if Assigned(JVal) and (JVal is TJSONBool) then
-      begin
-        FFlatten := (JVal as TJSONBool).AsBoolean;
-        btnFlatten.Down := FFlatten;
-      end;
-
       ToolOrd := JObj.GetValue<Integer>('tool', 0);
-      if (ToolOrd >= Ord(Low(TToolMode))) and (ToolOrd <= Ord(High(TToolMode))) then
-        FToolMode := TToolMode(ToolOrd);
+      if not ((ToolOrd = Ord(tmNone)) and (FHasWear or FHasStep)) then
+      begin
+        JVal := JObj.GetValue('flatten');
+        if Assigned(JVal) and (JVal is TJSONBool) then
+        begin
+          FFlatten := (JVal as TJSONBool).AsBoolean;
+          btnFlatten.Down := FFlatten;
+        end;
+
+        if (ToolOrd >= Ord(Low(TToolMode))) and (ToolOrd <= Ord(High(TToolMode))) then
+          FToolMode := TToolMode(ToolOrd);
+      end;
     end;
 
     btnProfile.Down := FToolMode = tmProfile;
@@ -2137,6 +2435,19 @@ begin
     if FToolMode = tmStepHeight then
       EnsureStepResult;
 
+    FRecover := JObj.GetValue<Boolean>('recover', False);
+    btnRecover.Down := FRecover;
+    if FRecover then
+      EnsureRecovered;
+
+    FSmoothPasses := EnsureRange(JObj.GetValue<Integer>('smooth', 0), 0, 10);
+    tbSmooth.Position := FSmoothPasses;
+    if FSmoothPasses = 0 then
+      lblSmoothVal.Caption := 'Off'
+    else
+      lblSmoothVal.Caption := IntToStr(FSmoothPasses);
+    FSmoothValid := False;
+
     UpdatePlaneAndRender;
     ApplyZoom;
 
@@ -2150,6 +2461,26 @@ begin
       ShowProfilePanel(True);
       DrawOverlay;
     end;
+
+    F3DZScale := EnsureRange(JObj.GetValue<Double>('zScale', 1.0), 0.1, 5.0);
+    tbZScale.Position := EnsureRange(Round(F3DZScale * 10.0), tbZScale.Min, tbZScale.Max);
+    lblZScaleVal.Caption := Format('%.1fx', [F3DZScale], TFormatSettings.Invariant);
+    F3DWireframe := JObj.GetValue<Boolean>('wireframe', False);
+    btnWireframe.Down := F3DWireframe;
+    if JObj.GetValue<Boolean>('view3D', False) then
+    begin
+      Set3DMode(True);
+      if FView3D <> nil then
+      begin
+        FView3D.ZScale := F3DZScale;
+        FView3D.Wireframe := F3DWireframe;
+        FView3D.Yaw := JObj.GetValue<Double>('yaw', FView3D.Yaw);
+        FView3D.Pitch := JObj.GetValue<Double>('pitch', FView3D.Pitch);
+        FView3D.Distance := JObj.GetValue<Double>('distance', FView3D.Distance);
+      end;
+    end
+    else if FIs3D then
+      Set3DMode(False);
   finally
     JObj.Free;
   end;

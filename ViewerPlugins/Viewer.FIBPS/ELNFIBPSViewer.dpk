@@ -41,6 +41,9 @@ contains
   unit_FIBPSPlugin in 'unit_FIBPSPlugin.pas' {ELNFIBPSViewerPlugin: TupfVisualPlugin},
   frame_FIBPSViewer in 'frame_FIBPSViewer.pas' {frameFIBPSViewer: TFrame},
   unit_FIBPSData in 'unit_FIBPSData.pas',
-  unit_FIBPSAnalysis in 'unit_FIBPSAnalysis.pas';
+  unit_FIBPSAnalysis in 'unit_FIBPSAnalysis.pas',
+  unit_HeightMap3DMesh in 'unit_HeightMap3DMesh.pas',
+  unit_HeightMap3D in 'unit_HeightMap3D.pas',
+  unit_HeightMapRecovery in 'unit_HeightMapRecovery.pas';
 
 end.

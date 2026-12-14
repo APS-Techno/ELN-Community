@@ -436,17 +436,59 @@ begin
   end;
 end;
 
+procedure InterpolateRowInteriorNaNs(var Row: TArray<Double>; W: Integer);
+var
+  FirstValid, LastValid, Prev, Next, X, K: Integer;
+begin
+  FirstValid := -1;
+  LastValid := -1;
+  for X := 0 to W - 1 do
+    if not IsNan(Row[X]) then
+    begin
+      if FirstValid < 0 then
+        FirstValid := X;
+      LastValid := X;
+    end;
+  if (FirstValid < 0) or (FirstValid = LastValid) then
+    Exit;
+  Prev := FirstValid;
+  X := FirstValid + 1;
+  while X <= LastValid do
+  begin
+    if IsNan(Row[X]) then
+    begin
+      Next := X + 1;
+      while (Next <= LastValid) and IsNan(Row[Next]) do
+        Inc(Next);
+      for K := Prev + 1 to Next - 1 do
+        Row[K] := Row[Prev] + (Row[Next] - Row[Prev]) * (K - Prev) / (Next - Prev);
+      Prev := Next;
+      X := Next + 1;
+    end
+    else
+    begin
+      Prev := X;
+      Inc(X);
+    end;
+  end;
+end;
+
 function TFIBPSData.TryCalcWearTrackEx(out Res: TFIBPSWearResult): Boolean;
 var
   W, H, ValidTotal, I, Orient, GW, GH, EdgeW, R, X, K: Integer;
-  LeftCnt, RightCnt, InCnt, ResCnt, ColCnt, ValidRows, AreaCnt: Integer;
-  RX, RY, XLo, XHi, MinW, FirstX, LastX, PadU, XS, XE, Cnt, KeptRows, MCnt: Integer;
-  PxX, PxY, DX, Z, A, B, C, AU, BU, CU: Double;
+  LeftCnt, RightCnt, InCnt, LeftInCnt, RightInCnt, Pass, ResCnt, ColCnt, ValidRows, AreaCnt: Integer;
+  PlaneOk, ColInvalid, ClassicOk, BothPileUps, NotEdgeRamp: Boolean;
+  RX, RY, XLo, XHi, MinW, RunS, RunE, MeasCols, GStart, GEnd, BestOv, BestS, BestE, Ov: Integer;
+  PadU, XS, XE, Cnt, KeptRows, MCnt, RowMeas, OuterCnt, RefinePass: Integer;
+  PxX, PxY, DX, Z, A, B, C, AU, BU, CU, Cap: Double;
   SX, SY, SZ, SXX, SXY, SYY, SXZ, SYZ: Double;
-  MedR, MadR, MeanRes, SumSq, Sigma, Spk, MinDip, MaxBump, ThrG: Double;
+  MedR, MadR, MeanRes, SumSq, Sigma, ProfSigma, Spk, MinDip, MaxBump, LeftBump, RightBump, ThrG, DipThr: Double;
+  OuterMed, OuterMad, OuterMean, OuterStd, RefineTol: Double;
+  RunMin, RunScore, BestRunScore: Double;
   RowSum, MeanA, StdA, BestDip, Med1, Med2, Tol1, Tol2, ColMean: Double;
   M1, B1, M2, B2, MLeft, BLeft, MRight, BRight, X1Lim, X2Lim: Double;
-  ResBuf, ColBuf, ColMed, BandX, BandY, VR, VX1, VX2, Areas, Dev: TArray<Double>;
+  ResBuf, ColBuf, ColMed, ColMedF, ColMed2, ColMed2F, OuterBuf, BandX, BandY, VR, VX1, VX2, Areas, Dev: TArray<Double>;
+  ColHasData: TArray<Boolean>;
   KR, K1, K2: TArray<Double>;
   Clean, Tmp, Sm: TArray<TArray<Double>>;
 
@@ -469,7 +511,7 @@ begin
   for I := 0 to Length(Heights) - 1 do
     if not IsNan(Heights[I]) then
       Inc(ValidTotal);
-  if ValidTotal * 2 < W * H then
+  if ValidTotal * 10 < W * H then
     Exit;
 
   PxX := PhysW / (W - 1);
@@ -491,7 +533,7 @@ begin
       DX := PxY;
     end;
 
-    EdgeW := Max(4, Trunc(0.20 * GW));
+    EdgeW := Max(4, Trunc(0.10 * GW));
     LeftCnt := 0;
     RightCnt := 0;
     SX := 0; SY := 0; SZ := 0; SXX := 0; SXY := 0; SYY := 0; SXZ := 0; SYZ := 0;
@@ -521,6 +563,63 @@ begin
 
     FitPlane3x3(SX, SY, SZ, SXX, SXY, SYY, SXZ, SYZ, LeftCnt + RightCnt, A, B, C);
     SetLength(ResBuf, LeftCnt + RightCnt);
+    PlaneOk := True;
+    for Pass := 1 to 2 do
+    begin
+      ResCnt := 0;
+      for R := 0 to GH - 1 do
+        for X := 0 to GW - 1 do
+          if (X < EdgeW) or (X >= GW - EdgeW) then
+          begin
+            Z := SurfVal(R, X);
+            if not IsNan(Z) then
+            begin
+              ResBuf[ResCnt] := Z - (A * X + B * R + C);
+              Inc(ResCnt);
+            end;
+          end;
+      MedR := MedianOfSlice(ResBuf, ResCnt);
+      for I := 0 to ResCnt - 1 do
+        ResBuf[I] := Abs(ResBuf[I] - MedR);
+      MadR := MedianOfSlice(ResBuf, ResCnt) + 1E-6;
+
+      InCnt := 0;
+      LeftInCnt := 0;
+      RightInCnt := 0;
+      SX := 0; SY := 0; SZ := 0; SXX := 0; SXY := 0; SYY := 0; SXZ := 0; SYZ := 0;
+      for R := 0 to GH - 1 do
+        for X := 0 to GW - 1 do
+          if (X < EdgeW) or (X >= GW - EdgeW) then
+          begin
+            Z := SurfVal(R, X);
+            if (not IsNan(Z)) and (Abs(Z - (A * X + B * R + C) - MedR) < 4.0 * MadR) then
+            begin
+              Inc(InCnt);
+              if X < EdgeW then
+                Inc(LeftInCnt)
+              else
+                Inc(RightInCnt);
+              SX := SX + X;
+              SY := SY + R;
+              SZ := SZ + Z;
+              SXX := SXX + Double(X) * X;
+              SXY := SXY + Double(X) * R;
+              SYY := SYY + Double(R) * R;
+              SXZ := SXZ + X * Z;
+              SYZ := SYZ + R * Z;
+            end;
+          end;
+      if (InCnt < 40) or (LeftInCnt < 10) or (RightInCnt < 10) then
+      begin
+        PlaneOk := False;
+        Break;
+      end;
+
+      FitPlane3x3(SX, SY, SZ, SXX, SXY, SYY, SXZ, SYZ, InCnt, A, B, C);
+    end;
+    if not PlaneOk then
+      Continue;
+
     ResCnt := 0;
     for R := 0 to GH - 1 do
       for X := 0 to GW - 1 do
@@ -538,30 +637,6 @@ begin
       ResBuf[I] := Abs(ResBuf[I] - MedR);
     MadR := MedianOfSlice(ResBuf, ResCnt) + 1E-6;
 
-    InCnt := 0;
-    SX := 0; SY := 0; SZ := 0; SXX := 0; SXY := 0; SYY := 0; SXZ := 0; SYZ := 0;
-    for R := 0 to GH - 1 do
-      for X := 0 to GW - 1 do
-        if (X < EdgeW) or (X >= GW - EdgeW) then
-        begin
-          Z := SurfVal(R, X);
-          if (not IsNan(Z)) and (Abs(Z - (A * X + B * R + C) - MedR) < 4.0 * MadR) then
-          begin
-            Inc(InCnt);
-            SX := SX + X;
-            SY := SY + R;
-            SZ := SZ + Z;
-            SXX := SXX + Double(X) * X;
-            SXY := SXY + Double(X) * R;
-            SYY := SYY + Double(R) * R;
-            SXZ := SXZ + X * Z;
-            SYZ := SYZ + R * Z;
-          end;
-        end;
-    if InCnt < 40 then
-      Continue;
-
-    FitPlane3x3(SX, SY, SZ, SXX, SXY, SYY, SXZ, SYZ, InCnt, A, B, C);
     MeanRes := 0;
     ResCnt := 0;
     for R := 0 to GH - 1 do
@@ -576,6 +651,8 @@ begin
             Inc(ResCnt);
           end;
         end;
+    if ResCnt < 40 then
+      Continue;
     MeanRes := MeanRes / ResCnt;
     SumSq := 0;
     for I := 0 to ResCnt - 1 do
@@ -585,55 +662,140 @@ begin
       Sigma := 1E-4;
     Spk := Max(12.0 * Sigma, 0.25);
 
-    SetLength(Clean, GH, GW);
-    for R := 0 to GH - 1 do
-    begin
-      for X := 0 to GW - 1 do
-      begin
-        Z := SurfVal(R, X);
-        if IsNan(Z) then
-          Clean[R][X] := NaN
-        else
-        begin
-          Z := Z - (A * X + B * R + C);
-          if Z > Spk then
-            Clean[R][X] := NaN
-          else
-            Clean[R][X] := Z;
-        end;
-      end;
-      InterpolateRowNaNs(Clean[R], GW);
-    end;
-
     SetLength(ColMed, GW);
+    SetLength(ColHasData, GW);
     SetLength(ColBuf, GH);
     for X := 0 to GW - 1 do
     begin
       ColCnt := 0;
       for R := 0 to GH - 1 do
-        if not IsNan(Clean[R][X]) then
+      begin
+        Z := SurfVal(R, X);
+        if not IsNan(Z) then
         begin
-          ColBuf[ColCnt] := Clean[R][X];
+          ColBuf[ColCnt] := Z - (A * X + B * R + C);
           Inc(ColCnt);
         end;
+      end;
+      ColHasData[X] := ColCnt > 0;
       if ColCnt > 0 then
         ColMed[X] := MedianOfSlice(ColBuf, ColCnt)
       else
         ColMed[X] := NaN;
     end;
+    ColMedF := Copy(ColMed);
+    InterpolateRowNaNs(ColMedF, GW);
 
-    MinDip := MaxDouble;
-    MaxBump := -MaxDouble;
-    for X := EdgeW to GW - EdgeW - 1 do
+    SetLength(OuterBuf, 2 * EdgeW);
+    OuterCnt := 0;
+    for X := 0 to EdgeW - 1 do
       if not IsNan(ColMed[X]) then
       begin
-        if ColMed[X] < MinDip then MinDip := ColMed[X];
-        if ColMed[X] > MaxBump then MaxBump := ColMed[X];
+        OuterBuf[OuterCnt] := ColMed[X];
+        Inc(OuterCnt);
       end;
-    if (MinDip = MaxDouble) or
-       not ((MinDip < -Max(5.0 * Sigma, 0.03)) and
-            (Abs(MinDip) > 2.5 * Max(0.0, MaxBump))) then
+    for X := GW - EdgeW to GW - 1 do
+      if not IsNan(ColMed[X]) then
+      begin
+        OuterBuf[OuterCnt] := ColMed[X];
+        Inc(OuterCnt);
+      end;
+    if OuterCnt >= 6 then
+    begin
+      OuterMean := 0;
+      for I := 0 to OuterCnt - 1 do
+        OuterMean := OuterMean + OuterBuf[I];
+      OuterMean := OuterMean / OuterCnt;
+      SumSq := 0;
+      for I := 0 to OuterCnt - 1 do
+        SumSq := SumSq + Sqr(OuterBuf[I] - OuterMean);
+      OuterStd := Sqrt(SumSq / OuterCnt);
+      OuterMed := MedianOfSlice(OuterBuf, OuterCnt);
+      for I := 0 to OuterCnt - 1 do
+        OuterBuf[I] := Abs(OuterBuf[I] - OuterMed);
+      OuterMad := MedianOfSlice(OuterBuf, OuterCnt);
+      ProfSigma := Max(Min(Sigma, Max(1.4826 * OuterMad, OuterStd)), 1E-4);
+    end
+    else
+      ProfSigma := Sigma;
+
+    XLo := EdgeW;
+    XHi := GW - EdgeW;
+    MinW := Max(3, GW div 50);
+    ThrG := -Max(3.0 * ProfSigma, 0.015);
+    DipThr := -Max(5.0 * ProfSigma, 0.03);
+    ColInvalid := False;
+    for X := XLo to XHi - 1 do
+      if IsNan(ColMedF[X]) then
+      begin
+        ColInvalid := True;
+        Break;
+      end;
+    if ColInvalid then
       Continue;
+
+    BestRunScore := 0;
+    GStart := -1;
+    GEnd := -1;
+    MinDip := 0;
+    X := XLo;
+    while X < XHi do
+    begin
+      if ColMedF[X] < ThrG then
+      begin
+        RunS := X;
+        while (X < XHi) and (ColMedF[X] < ThrG) do
+          Inc(X);
+        RunE := X - 1;
+        if RunE - RunS + 1 >= MinW then
+        begin
+          RunMin := MaxDouble;
+          RunScore := 0;
+          MeasCols := 0;
+          for K := RunS to RunE do
+          begin
+            if ColMedF[K] < RunMin then
+              RunMin := ColMedF[K];
+            RunScore := RunScore - ColMedF[K];
+            if ColHasData[K] then
+              Inc(MeasCols);
+          end;
+          if (RunMin < DipThr) and (MeasCols * 5 >= 3 * (RunE - RunS + 1)) and
+             (RunScore > BestRunScore) then
+          begin
+            BestRunScore := RunScore;
+            GStart := RunS;
+            GEnd := RunE;
+            MinDip := RunMin;
+          end;
+        end;
+      end
+      else
+        Inc(X);
+    end;
+    if BestRunScore <= 0 then
+      Continue;
+
+    MaxBump := -MaxDouble;
+    for X := XLo to XHi - 1 do
+      if ColMedF[X] > MaxBump then
+        MaxBump := ColMedF[X];
+    LeftBump := 0;
+    if GStart > XLo then
+    begin
+      LeftBump := -MaxDouble;
+      for X := XLo to GStart - 1 do
+        if ColMedF[X] > LeftBump then
+          LeftBump := ColMedF[X];
+    end;
+    RightBump := 0;
+    if GEnd + 1 < XHi then
+    begin
+      RightBump := -MaxDouble;
+      for X := GEnd + 1 to XHi - 1 do
+        if ColMedF[X] > RightBump then
+          RightBump := ColMedF[X];
+    end;
 
     SetLength(BandX, EdgeW);
     SetLength(BandY, EdgeW);
@@ -660,8 +822,45 @@ begin
     if Cnt < 3 then
       Continue;
     FitLine2x2(BandX, BandY, Cnt, MRight, BRight);
-    if Abs(0.5 * (MLeft + MRight)) * (GW - EdgeW) >= 0.5 * Abs(MinDip) then
+    if (MLeft * MRight > 0) and
+       (Min(Abs(MLeft), Abs(MRight)) * (GW - EdgeW) >= 0.5 * Abs(MinDip)) then
       Continue;
+    if (MLeft < 0) and (MRight > 0) and
+       (0.125 * (MRight - MLeft) * (GW - EdgeW) >= 0.5 * Abs(MinDip)) then
+      Continue;
+
+    ClassicOk := Abs(MinDip) > 2.5 * Max(0.0, MaxBump);
+    BothPileUps := (LeftBump >= Max(3.0 * ProfSigma, 0.15 * Abs(MinDip))) and
+                   (RightBump >= Max(3.0 * ProfSigma, 0.15 * Abs(MinDip))) and
+                   (MaxBump <= 3.0 * Abs(MinDip));
+    NotEdgeRamp := not (((MRight > 0) and (MRight * (GW - EdgeW) >= 0.5 * Abs(MinDip))) or
+                        ((MLeft < 0) and ((-MLeft) * (GW - EdgeW) >= 0.5 * Abs(MinDip))));
+    if not (ClassicOk or (BothPileUps and NotEdgeRamp)) then
+      Continue;
+
+    SetLength(Clean, GH, GW);
+    for R := 0 to GH - 1 do
+    begin
+      for X := 0 to GW - 1 do
+      begin
+        Z := SurfVal(R, X);
+        if IsNan(Z) then
+          Clean[R][X] := NaN
+        else
+        begin
+          Z := Z - (A * X + B * R + C);
+          if IsNan(ColMedF[X]) then
+            Cap := Spk
+          else
+            Cap := Max(ColMedF[X], 0.0) + Spk;
+          if Z > Cap then
+            Clean[R][X] := NaN
+          else
+            Clean[R][X] := Z;
+        end;
+      end;
+      InterpolateRowInteriorNaNs(Clean[R], GW);
+    end;
 
     RX := Min(5, Max(1, GW div 40));
     RY := Min(12, Max(1, GH div 20));
@@ -673,12 +872,15 @@ begin
         RowSum := 0;
         Cnt := 0;
         for K := Max(0, X - RX) to Min(GW - 1, X + RX) do
-        begin
           if not IsNan(Clean[R][K]) then
+          begin
             RowSum := RowSum + Clean[R][K];
-          Inc(Cnt);
-        end;
-        Tmp[R][X] := RowSum / Cnt;
+            Inc(Cnt);
+          end;
+        if Cnt > 0 then
+          Tmp[R][X] := RowSum / Cnt
+        else
+          Tmp[R][X] := NaN;
       end;
     for X := 0 to GW - 1 do
       for R := 0 to GH - 1 do
@@ -686,39 +888,54 @@ begin
         RowSum := 0;
         Cnt := 0;
         for K := Max(0, R - RY) to Min(GH - 1, R + RY) do
-        begin
-          RowSum := RowSum + Tmp[K][X];
-          Inc(Cnt);
-        end;
-        Sm[R][X] := RowSum / Cnt;
+          if not IsNan(Tmp[K][X]) then
+          begin
+            RowSum := RowSum + Tmp[K][X];
+            Inc(Cnt);
+          end;
+        if Cnt > 0 then
+          Sm[R][X] := RowSum / Cnt
+        else
+          Sm[R][X] := ColMedF[X];
       end;
 
-    ThrG := -Max(3.0 * Sigma, 0.015);
-    XLo := Trunc(0.10 * GW);
-    XHi := Trunc(0.90 * GW);
-    MinW := Max(3, GW div 50);
     SetLength(VR, GH);
     SetLength(VX1, GH);
     SetLength(VX2, GH);
     ValidRows := 0;
     for R := 0 to GH - 1 do
     begin
-      FirstX := -1;
-      LastX := -1;
-      Cnt := 0;
-      for X := XLo to XHi - 1 do
+      BestOv := 0;
+      BestS := -1;
+      BestE := -1;
+      X := XLo;
+      while X < XHi do
+      begin
         if Sm[R][X] < ThrG then
         begin
-          if FirstX < 0 then
-            FirstX := X;
-          LastX := X;
-          Inc(Cnt);
-        end;
-      if Cnt >= MinW then
+          RunS := X;
+          while (X < XHi) and (Sm[R][X] < ThrG) do
+            Inc(X);
+          RunE := X - 1;
+          if RunE - RunS + 1 >= MinW then
+          begin
+            Ov := Min(RunE, GEnd) - Max(RunS, GStart) + 1;
+            if Ov > BestOv then
+            begin
+              BestOv := Ov;
+              BestS := RunS;
+              BestE := RunE;
+            end;
+          end;
+        end
+        else
+          Inc(X);
+      end;
+      if BestOv > 0 then
       begin
         VR[ValidRows] := R;
-        VX1[ValidRows] := FirstX;
-        VX2[ValidRows] := LastX;
+        VX1[ValidRows] := BestS;
+        VX2[ValidRows] := BestE;
         Inc(ValidRows);
       end;
     end;
@@ -751,33 +968,70 @@ begin
     FitLine2x2(KR, K1, KeptRows, M1, B1);
     FitLine2x2(KR, K2, KeptRows, M2, B2);
     PadU := Max(5, GW div 35);
-    InCnt := 0;
-    SX := 0; SY := 0; SZ := 0; SXX := 0; SXY := 0; SYY := 0; SXZ := 0; SYZ := 0;
-    for R := 0 to GH - 1 do
+    for RefinePass := 1 to 2 do
     begin
-      X1Lim := (M1 * R + B1) - PadU;
-      X2Lim := (M2 * R + B2) + PadU;
-      for X := 0 to GW - 1 do
-        if (X < X1Lim) or (X > X2Lim) then
-        begin
-          Z := SurfVal(R, X);
-          if (not IsNan(Z)) and (Abs(Z - (A * X + B * R + C)) < 4.0 * Sigma) then
+      if RefinePass = 1 then
+        RefineTol := 4.0 * ProfSigma
+      else
+        RefineTol := 4.0 * Sigma;
+      InCnt := 0;
+      LeftInCnt := 0;
+      RightInCnt := 0;
+      SX := 0; SY := 0; SZ := 0; SXX := 0; SXY := 0; SYY := 0; SXZ := 0; SYZ := 0;
+      for R := 0 to GH - 1 do
+      begin
+        X1Lim := (M1 * R + B1) - PadU;
+        X2Lim := (M2 * R + B2) + PadU;
+        for X := 0 to GW - 1 do
+          if (X < X1Lim) or (X > X2Lim) then
           begin
-            Inc(InCnt);
-            SX := SX + X;
-            SY := SY + R;
-            SZ := SZ + Z;
-            SXX := SXX + Double(X) * X;
-            SXY := SXY + Double(X) * R;
-            SYY := SYY + Double(R) * R;
-            SXZ := SXZ + X * Z;
-            SYZ := SYZ + R * Z;
+            Z := SurfVal(R, X);
+            if (not IsNan(Z)) and (Abs(Z - (A * X + B * R + C)) < RefineTol) then
+            begin
+              Inc(InCnt);
+              if X < X1Lim then
+                Inc(LeftInCnt)
+              else
+                Inc(RightInCnt);
+              SX := SX + X;
+              SY := SY + R;
+              SZ := SZ + Z;
+              SXX := SXX + Double(X) * X;
+              SXY := SXY + Double(X) * R;
+              SYY := SYY + Double(R) * R;
+              SXZ := SXZ + X * Z;
+              SYZ := SYZ + R * Z;
+            end;
           end;
-        end;
+      end;
+      if ((InCnt >= 40) and (LeftInCnt >= 10) and (RightInCnt >= 10)) or
+         (ProfSigma >= Sigma) then
+        Break;
     end;
-    if InCnt < 40 then
+    if (InCnt < 40) or (LeftInCnt < 10) or (RightInCnt < 10) then
       Continue;
     FitPlane3x3(SX, SY, SZ, SXX, SXY, SYY, SXZ, SYZ, InCnt, AU, BU, CU);
+
+    SetLength(ColMed2, GW);
+    for X := 0 to GW - 1 do
+    begin
+      ColCnt := 0;
+      for R := 0 to GH - 1 do
+      begin
+        Z := SurfVal(R, X);
+        if not IsNan(Z) then
+        begin
+          ColBuf[ColCnt] := Z - (AU * X + BU * R + CU);
+          Inc(ColCnt);
+        end;
+      end;
+      if ColCnt > 0 then
+        ColMed2[X] := MedianOfSlice(ColBuf, ColCnt)
+      else
+        ColMed2[X] := NaN;
+    end;
+    ColMed2F := Copy(ColMed2);
+    InterpolateRowNaNs(ColMed2F, GW);
 
     for R := 0 to GH - 1 do
     begin
@@ -789,13 +1043,17 @@ begin
         else
         begin
           Z := Z - (AU * X + BU * R + CU);
-          if Z > Spk then
+          if IsNan(ColMed2F[X]) then
+            Cap := Spk
+          else
+            Cap := Max(ColMed2F[X], 0.0) + Spk;
+          if Z > Cap then
             Clean[R][X] := NaN
           else
             Clean[R][X] := Z;
         end;
       end;
-      InterpolateRowNaNs(Clean[R], GW);
+      InterpolateRowInteriorNaNs(Clean[R], GW);
     end;
 
     SetLength(Areas, GH);
@@ -807,9 +1065,15 @@ begin
       XE := EnsureRange(Round(M2 * R + B2), 0, GW - 1);
       if XE > XS then
       begin
+        RowMeas := 0;
+        for X := XS to XE do
+          if not IsNan(SurfVal(R, X)) then
+            Inc(RowMeas);
+        if RowMeas = 0 then
+          Continue;
         RowSum := 0;
         for X := XS to XE do
-          if not IsNan(Clean[R][X]) then
+          if (not IsNan(Clean[R][X])) and (Clean[R][X] < 0) then
             RowSum := RowSum - Clean[R][X];
         Areas[AreaCnt] := RowSum * DX;
         MeanA := MeanA + Areas[AreaCnt];
@@ -829,7 +1093,7 @@ begin
       Res.WearArea := MeanA;
       Res.WearAreaStd := StdA;
       Res.RowCount := AreaCnt;
-      Res.SpikeLimit := Spk;
+      Res.SpikeLimit := Max(Spk, Max(0.0, MaxBump) + Spk);
       Res.Edge1X := (M1 * 0.5 * (GH - 1) + B1) * DX;
       Res.Edge2X := (M2 * 0.5 * (GH - 1) + B2) * DX;
       SetLength(Res.ProfileX, GW);
@@ -841,6 +1105,10 @@ begin
         ColMean := 0;
         Cnt := 0;
         MCnt := 0;
+        if IsNan(ColMed2F[X]) then
+          Cap := Spk
+        else
+          Cap := Max(ColMed2F[X], 0.0) + Spk;
         for R := 0 to GH - 1 do
         begin
           if not IsNan(Clean[R][X]) then
@@ -849,7 +1117,7 @@ begin
             Inc(Cnt);
           end;
           Z := SurfVal(R, X);
-          if (not IsNan(Z)) and (Z - (AU * X + BU * R + CU) <= Spk) then
+          if (not IsNan(Z)) and (Z - (AU * X + BU * R + CU) <= Cap) then
             Inc(MCnt);
         end;
         Res.ProfileX[X] := X * DX;
@@ -1109,7 +1377,7 @@ begin
   for I := 0 to Length(Heights) - 1 do
     if not IsNan(Heights[I]) then
       Inc(ValidTotal);
-  if ValidTotal * 2 < W * H then
+  if ValidTotal * 10 < W * H then
     Exit;
 
   BestSNR := -1;

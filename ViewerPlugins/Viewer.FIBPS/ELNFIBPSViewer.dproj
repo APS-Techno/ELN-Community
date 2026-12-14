@@ -146,6 +146,9 @@
         </DCCReference>
         <DCCReference Include="unit_FIBPSData.pas"/>
         <DCCReference Include="unit_FIBPSAnalysis.pas"/>
+        <DCCReference Include="unit_HeightMap3DMesh.pas"/>
+        <DCCReference Include="unit_HeightMap3D.pas"/>
+        <DCCReference Include="unit_HeightMapRecovery.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

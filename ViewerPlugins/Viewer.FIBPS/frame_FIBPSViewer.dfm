@@ -79,32 +79,54 @@ object frameFIBPSViewer: TframeFIBPSViewer
       TabOrder = 5
       OnClick = btnWearTrackClick
     end
+    object btn3D: TRzBitBtn
+      Left = 533
+      Top = 4
+      Width = 64
+      Height = 28
+      Caption = '3D'
+      AllowAllUp = True
+      GroupIndex = 3
+      TabOrder = 6
+      OnClick = btn3DClick
+    end
+    object btnRecover: TRzBitBtn
+      Left = 600
+      Top = 4
+      Width = 76
+      Height = 28
+      Caption = 'Recover'
+      AllowAllUp = True
+      GroupIndex = 5
+      TabOrder = 7
+      OnClick = btnRecoverClick
+    end
     object btnCopyData: TRzBitBtn
-      Left = 541
+      Left = 692
       Top = 4
       Width = 100
       Height = 28
       Caption = 'Copy Data'
       Enabled = False
-      TabOrder = 6
+      TabOrder = 8
       OnClick = btnCopyDataClick
     end
     object btnCopyImage: TRzBitBtn
-      Left = 644
+      Left = 795
       Top = 4
       Width = 100
       Height = 28
       Caption = 'Copy Image'
-      TabOrder = 7
+      TabOrder = 9
       OnClick = btnCopyImageClick
     end
     object btnSave: TRzBitBtn
-      Left = 747
+      Left = 898
       Top = 4
       Width = 100
       Height = 28
       Caption = 'Save'
-      TabOrder = 8
+      TabOrder = 10
       OnClick = btnSaveClick
     end
   end
@@ -266,6 +288,108 @@ object frameFIBPSViewer: TframeFIBPSViewer
         OnMouseUp = ImageMouseUp
         OnDblClick = ImageDblClick
       end
+    end
+    object pnl3DBar: TPanel
+      Left = 0
+      Top = 0
+      Width = 964
+      Height = 32
+      Align = alTop
+      BevelOuter = bvNone
+      TabOrder = 1
+      object lblSmooth: TLabel
+        Left = 8
+        Top = 8
+        Width = 45
+        Height = 15
+        Caption = 'Smooth:'
+      end
+      object lblSmoothVal: TLabel
+        Left = 186
+        Top = 8
+        Width = 28
+        Height = 15
+        Caption = 'Off'
+      end
+      object tbSmooth: TTrackBar
+        Left = 60
+        Top = 4
+        Width = 120
+        Height = 24
+        Max = 10
+        Min = 0
+        Frequency = 1
+        Position = 0
+        TickStyle = tsNone
+        TabOrder = 0
+        OnChange = tbSmoothChange
+      end
+      object pnl3DControls: TPanel
+        Left = 224
+        Top = 0
+        Width = 440
+        Height = 32
+        BevelOuter = bvNone
+        TabOrder = 1
+        Visible = False
+        object lblZScale: TLabel
+          Left = 8
+          Top = 8
+          Width = 41
+          Height = 15
+          Caption = 'Z Scale:'
+        end
+        object lblZScaleVal: TLabel
+          Left = 208
+          Top = 8
+          Width = 40
+          Height = 15
+          Caption = '1.0x'
+        end
+        object tbZScale: TTrackBar
+          Left = 62
+          Top = 4
+          Width = 140
+          Height = 24
+          Max = 50
+          Min = 1
+          Frequency = 5
+          Position = 10
+          TickStyle = tsNone
+          TabOrder = 0
+          OnChange = tbZScaleChange
+        end
+        object btnWireframe: TRzBitBtn
+          Left = 256
+          Top = 2
+          Width = 84
+          Height = 26
+          Caption = 'Wireframe'
+          AllowAllUp = True
+          GroupIndex = 4
+          TabOrder = 1
+          OnClick = btnWireframeClick
+        end
+        object btnReset3D: TRzBitBtn
+          Left = 346
+          Top = 2
+          Width = 84
+          Height = 26
+          Caption = 'Reset View'
+          TabOrder = 2
+          OnClick = btnReset3DClick
+        end
+      end
+    end
+    object pnl3DHost: TPanel
+      Left = 0
+      Top = 32
+      Width = 964
+      Height = 470
+      Align = alClient
+      BevelOuter = bvNone
+      TabOrder = 2
+      Visible = False
     end
   end
   object dlgSave: TSaveDialog
